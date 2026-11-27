@@ -3,6 +3,7 @@ package com.yongxiongli.officeproductivity.ui
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -47,7 +49,7 @@ fun DashboardScreen(viewModel: TaskViewModel, onReminderPermissionNeeded: () -> 
     val tasks by viewModel.tasks.collectAsStateWithLifecycle(initialValue = emptyList())
     val meetings by viewModel.meetings.collectAsStateWithLifecycle(initialValue = emptyList())
     var page by remember { mutableStateOf(AppPage.HOME) }
-    var filter by remember { mutableStateOf(TaskFilter.ALL) }
+    var filter by remember { mutableStateOf(TaskFilter.TODAY) }
     var weeklyReport by remember { mutableStateOf(false) }
     var showTaskDialog by remember { mutableStateOf(false) }
     var showMeetingDialog by remember { mutableStateOf(false) }
@@ -70,7 +72,7 @@ fun DashboardScreen(viewModel: TaskViewModel, onReminderPermissionNeeded: () -> 
             if (page != AppPage.HOME) TextButton(onClick = { page = AppPage.HOME }) { Text("‹ 返回首页") }
             when (page) {
                 AppPage.HOME -> HomeScreen(
-                    onTasks = { filter = TaskFilter.ALL; page = AppPage.TASKS },
+                    onTasks = { filter = TaskFilter.TODAY; page = AppPage.TASKS },
                     onMeetings = { page = AppPage.MEETINGS },
                     onReports = { weeklyReport = false; page = AppPage.REPORTS },
                 )
@@ -157,7 +159,7 @@ private fun TaskScreen(
 ) {
     Text("任务记录", style = MaterialTheme.typography.headlineMedium)
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         TaskFilter.entries.forEach { item ->
