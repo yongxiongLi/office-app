@@ -16,12 +16,12 @@ class TaskViewModel(private val repository: TaskRepository) : ViewModel() {
     fun canScheduleExactAlarms(): Boolean = repository.canScheduleExactAlarms()
     fun openExactAlarmPermissionSettings() = repository.openExactAlarmPermissionSettings()
 
-    fun addTask(title: String, dueAtMillis: Long?, reminderAtMillis: Long?, priority: String, assignee: String) {
-        viewModelScope.launch { repository.addTask(title, dueAtMillis, reminderAtMillis, priority, assignee) }
+    fun addTask(title: String, dueAtMillis: Long?, reminderAtMillis: Long?, urgent: Boolean, assignee: String) {
+        viewModelScope.launch { repository.addTask(title, dueAtMillis, reminderAtMillis, urgent, assignee) }
     }
 
-    fun updateTask(taskId: Long, title: String, dueAtMillis: Long?, reminderAtMillis: Long?, priority: String, assignee: String) {
-        viewModelScope.launch { repository.updateTask(taskId, title, dueAtMillis, reminderAtMillis, priority, assignee) }
+    fun updateTask(taskId: Long, title: String, dueAtMillis: Long?, reminderAtMillis: Long?, urgent: Boolean, assignee: String) {
+        viewModelScope.launch { repository.updateTask(taskId, title, dueAtMillis, reminderAtMillis, urgent, assignee) }
     }
 
     fun updateMeeting(meetingId: Long, title: String, meetingAtMillis: Long, reminderAtMillis: Long?, participants: String, notes: String) {
@@ -29,8 +29,8 @@ class TaskViewModel(private val repository: TaskRepository) : ViewModel() {
     }
 
     fun addMeeting(title: String, meetingAtMillis: Long, meetingReminderAtMillis: Long?, participants: String, notes: String,
-                   actionTitle: String, actionAssignee: String, actionDueAtMillis: Long?, actionReminderAtMillis: Long?, actionPriority: String) {
-        viewModelScope.launch { repository.addMeeting(title, meetingAtMillis, meetingReminderAtMillis, participants, notes, actionTitle, actionAssignee, actionDueAtMillis, actionReminderAtMillis, actionPriority) }
+                   actionTitle: String, actionAssignee: String, actionDueAtMillis: Long?, actionReminderAtMillis: Long?, actionUrgent: Boolean) {
+        viewModelScope.launch { repository.addMeeting(title, meetingAtMillis, meetingReminderAtMillis, participants, notes, actionTitle, actionAssignee, actionDueAtMillis, actionReminderAtMillis, actionUrgent) }
     }
 
     fun setCompleted(task: TaskEntity, completed: Boolean) { viewModelScope.launch { repository.setCompleted(task, completed) } }
