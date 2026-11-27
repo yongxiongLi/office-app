@@ -3,6 +3,7 @@ package com.yongxiongli.officeproductivity.ui
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,8 +13,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -36,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,6 +52,7 @@ import java.util.Date
 
 private enum class AppPage { HOME, TASKS, MEETINGS, REPORTS }
 private enum class TaskFilter(val label: String) { TODAY("今天"), UPCOMING("即将到期"), COMPLETED("已完成"), ALL("全部任务") }
+private val urgentRed = Color(0xFFD32F2F)
 
 @Composable
 fun DashboardScreen(viewModel: TaskViewModel, onReminderPermissionNeeded: () -> Unit) {
@@ -206,14 +211,24 @@ private fun TaskScreen(
 }
 
 @Composable
+private fun UrgentBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(36.dp)
+            .border(BorderStroke(2.dp, urgentRed), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("急", color = urgentRed, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
 private fun TaskCard(task: TaskEntity, onComplete: (Boolean) -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     val isUrgent = task.priority == "URGENT"
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (isUrgent) {
-                    Text("急", color = Color(0xFFD32F2F), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(end = 6.dp))
-                }
+                if (isUrgent) UrgentBadge(Modifier.padding(end = 6.dp))
                 Text(task.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 TextButton(onClick = { onComplete(!task.isCompleted) }) { Text(if (task.isCompleted) "撤销" else "完成") }
                 TextButton(onClick = onEdit) { Text("编辑") }
@@ -277,7 +292,7 @@ private fun ReportsScreen(tasks: List<TaskEntity>, weekly: Boolean, onWeeklyChan
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (task.priority == "URGENT") Text("急", color = Color(0xFFD32F2F), modifier = Modifier.padding(end = 6.dp))
+                        if (task.priority == "URGENT") UrgentBadge(Modifier.padding(end = 6.dp))
                         Text(task.title, style = MaterialTheme.typography.titleMedium)
                     }
                     task.completedAtMillis?.let { Text("完成时间：${formatDateTime(it)}", style = MaterialTheme.typography.bodySmall) }
@@ -305,7 +320,7 @@ private fun TaskDialog(task: TaskEntity? = null, onDismiss: () -> Unit, onSave: 
                 item { OutlinedTextField(assignee, { assignee = it }, label = { Text("负责人（可选）") }, singleLine = true) }
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("加急项", modifier = Modifier.weight(1f))
+                        Text("加急项", modifier = Modifier.weight(1f), color = urgentRed, fontWeight = FontWeight.Bold)
                         Switch(checked = urgent, onCheckedChange = { urgent = it })
                     }
                 }
@@ -358,7 +373,7 @@ private fun MeetingDialog(
                     item { OutlinedTextField(owner, { owner = it }, label = { Text("负责人") }, singleLine = true) }
                     item {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("行动项加急", modifier = Modifier.weight(1f))
+                            Text("行动项加急", modifier = Modifier.weight(1f), color = urgentRed, fontWeight = FontWeight.Bold)
                             Switch(checked = actionUrgent, onCheckedChange = { actionUrgent = it })
                         }
                     }
