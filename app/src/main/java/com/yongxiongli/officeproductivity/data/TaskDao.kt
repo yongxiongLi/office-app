@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface TaskDao {
-    @Query("SELECT * FROM tasks ORDER BY isCompleted ASC, CASE WHEN dueAtMillis IS NULL THEN 1 ELSE 0 END, dueAtMillis ASC, createdAtMillis DESC")
+    @Query("SELECT * FROM tasks ORDER BY isCompleted ASC, CASE WHEN priority = 'URGENT' THEN 0 ELSE 1 END ASC, CASE WHEN dueAtMillis IS NULL THEN 1 ELSE 0 END, dueAtMillis ASC, createdAtMillis DESC")
     fun observeTasks(): Flow<List<TaskEntity>>
 
     @Insert
