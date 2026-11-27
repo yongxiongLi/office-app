@@ -2,17 +2,18 @@ package com.yongxiongli.officeproductivity.ui
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -21,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,8 +33,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yongxiongli.officeproductivity.data.MeetingEntity
 import com.yongxiongli.officeproductivity.data.TaskEntity
@@ -49,7 +55,7 @@ fun DashboardScreen(viewModel: TaskViewModel, onReminderPermissionNeeded: () -> 
     val tasks by viewModel.tasks.collectAsStateWithLifecycle(initialValue = emptyList())
     val meetings by viewModel.meetings.collectAsStateWithLifecycle(initialValue = emptyList())
     var page by remember { mutableStateOf(AppPage.HOME) }
-    var filter by remember { mutableStateOf(TaskFilter.TODAY) }
+    var filter by remember { mutableStateOf(TaskFilter.ALL) }
     var weeklyReport by remember { mutableStateOf(false) }
     var showTaskDialog by remember { mutableStateOf(false) }
     var showMeetingDialog by remember { mutableStateOf(false) }
@@ -72,7 +78,7 @@ fun DashboardScreen(viewModel: TaskViewModel, onReminderPermissionNeeded: () -> 
             if (page != AppPage.HOME) TextButton(onClick = { page = AppPage.HOME }) { Text("‹ 返回首页") }
             when (page) {
                 AppPage.HOME -> HomeScreen(
-                    onTasks = { filter = TaskFilter.TODAY; page = AppPage.TASKS },
+                    onTasks = { filter = TaskFilter.ALL; page = AppPage.TASKS },
                     onMeetings = { page = AppPage.MEETINGS },
                     onReports = { weeklyReport = false; page = AppPage.REPORTS },
                 )
@@ -159,15 +165,31 @@ private fun TaskScreen(
 ) {
     Text("任务记录", style = MaterialTheme.typography.headlineMedium)
     Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         TaskFilter.entries.forEach { item ->
             val isSelected = item == filter
-            if (isSelected) {
-                Button(onClick = { onFilter(item) }) { Text(item.label) }
-            } else {
-                OutlinedButton(onClick = { onFilter(item) }) { Text(item.label) }
+            Surface(
+                onClick = { onFilter(item) },
+                modifier = Modifier.weight(1f).heightIn(min = 36.dp),
+                shape = RoundedCornerShape(50),
+                color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 1.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = item.label,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }
@@ -324,7 +346,7 @@ private fun MeetingDialog(
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { OutlinedTextField(title, { title = it }, label = { Text("会议标题") }, singleLine = true) }
                 item { DateTimeButton(context, meetingTime, "选择会议时间") { meetingTime = it } }
-                item { DateTimeButton(context, meetingReminder.takeIf { it > 0L }, "设置会议提醒时间（可选）") { meetingReminder = it } }
+                item { DateTimeButton(context, meetingReminder.takeIf { it > 0L }, "设置会���提醒时间（可选）") { meetingReminder = it } }
                 item { if (meetingReminder > 0L) TextButton(onClick = { meetingReminder = 0L }) { Text("清除会议提醒") } }
                 item { OutlinedTextField(participants, { participants = it }, label = { Text("参与人") }, singleLine = true) }
                 item { OutlinedTextField(notes, { notes = it }, label = { Text("会议内容") }, minLines = 3) }
