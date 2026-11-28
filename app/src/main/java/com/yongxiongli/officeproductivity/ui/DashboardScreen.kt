@@ -268,28 +268,49 @@ private fun ReportsScreen(tasks: List<TaskEntity>, monthly: Boolean, onMonthlyCh
     }
     val start = startCalendar.timeInMillis
     val completed = tasks.filter { it.isCompleted && (it.completedAtMillis ?: 0L) >= start }
+    val unfinished = tasks.filterNot { it.isCompleted }
     Text("周报 / 月报", style = MaterialTheme.typography.headlineMedium)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!monthly) Button(onClick = { onMonthlyChange(false) }) { Text("周报") } else OutlinedButton(onClick = { onMonthlyChange(false) }) { Text("周报") }
         if (monthly) Button(onClick = { onMonthlyChange(true) }) { Text("月报") } else OutlinedButton(onClick = { onMonthlyChange(true) }) { Text("月报") }
     }
     Text(if (monthly) "本月完成 ${completed.size} 项" else "本周完成 ${completed.size} 项", style = MaterialTheme.typography.titleLarge)
-    if (completed.isEmpty()) Text("该时间段还没有已完成日程。")
-    else LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(completed, key = { it.id }) { task ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (task.priority == "URGENT") UrgentBadge(Modifier.padding(end = 6.dp))
-                        Text(task.title, style = MaterialTheme.typography.titleMedium)
+    LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (completed.isEmpty()) {
+            item { Text("该时间段还没有已完成日程。") }
+        } else {
+            items(completed, key = { "completed-${it.id}" }) { task ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (task.priority == "URGENT") UrgentBadge(Modifier.padding(end = 6.dp))
+                            Text(task.title, style = MaterialTheme.typography.titleMedium)
+                        }
+                        if (task.content.isNotBlank()) Text(task.content)
+                        task.completedAtMillis?.let { Text("完成时间：${formatDateTime(it)}", style = MaterialTheme.typography.bodySmall) }
                     }
-                    if (task.content.isNotBlank()) Text(task.content)
-                    task.completedAtMillis?.let { Text("完成时间：${formatDateTime(it)}", style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        }
+        item { Text("未完成日程（${unfinished.size}）", style = MaterialTheme.typography.titleLarge) }
+        if (unfinished.isEmpty()) {
+            item { Text("当前没有未完成日程。") }
+        } else {
+            items(unfinished, key = { "unfinished-${it.id}" }) { task ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (task.priority == "URGENT") UrgentBadge(Modifier.padding(end = 6.dp))
+                            Text(task.title, style = MaterialTheme.typography.titleMedium)
+                        }
+                        if (task.content.isNotBlank()) Text("日程内容：${task.content}", style = MaterialTheme.typography.bodySmall)
+                        task.assignee.takeIf { it.isNotBlank() }?.let { Text("负责人：$it", style = MaterialTheme.typography.bodySmall) }
+                        task.dueAtMillis?.let { Text("日程时间：${formatDateTime(it)}", style = MaterialTheme.typography.bodySmall) }
+                    }
                 }
             }
         }
     }
-    Text("未完成日程：${tasks.count { !it.isCompleted }}")
 }
 
 @Composable
