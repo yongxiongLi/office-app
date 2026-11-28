@@ -68,11 +68,7 @@ fun DashboardScreen(viewModel: TaskViewModel, onReminderPermissionNeeded: () -> 
 
     Scaffold(
         floatingActionButton = {
-            when (page) {
-                AppPage.TASKS -> Button(onClick = { editingTask = null; showTaskDialog = true }) { Text("新建日程 +") }
-                AppPage.MEETINGS -> Button(onClick = { editingMeeting = null; showMeetingDialog = true }) { Text("记录会议 +") }
-                else -> Unit
-            }
+            if (page == AppPage.MEETINGS) Button(onClick = { editingMeeting = null; showMeetingDialog = true }) { Text("记录会议 +") }
         },
     ) { padding ->
         Column(
@@ -90,6 +86,7 @@ fun DashboardScreen(viewModel: TaskViewModel, onReminderPermissionNeeded: () -> 
                     tasks = tasks,
                     filter = filter,
                     onFilter = { filter = it },
+                    onNew = { editingTask = null; showTaskDialog = true },
                     onEdit = { editingTask = it; showTaskDialog = true },
                     onComplete = { task, completed -> viewModel.setCompleted(task, completed) },
                     onDelete = { viewModel.deleteTask(it) },
@@ -107,10 +104,10 @@ fun DashboardScreen(viewModel: TaskViewModel, onReminderPermissionNeeded: () -> 
     if (showTaskDialog) TaskDialog(
         task = editingTask,
         onDismiss = { showTaskDialog = false; editingTask = null },
-        onSave = { title, due, reminder, urgent, assignee ->
+        onSave = { title, content, due, reminder, urgent, assignee ->
             val existing = editingTask
-            if (existing == null) viewModel.addTask(title, due, reminder, urgent, assignee)
-            else viewModel.updateTask(existing.id, title, due, reminder, urgent, assignee)
+            if (existing == null) viewModel.addTask(title, content, due, reminder, urgent, assignee)
+            else viewModel.updateTask(existing.id, title, content, due, reminder, urgent, assignee)
             showTaskDialog = false
             editingTask = null
             if (reminder != null) onReminderPermissionNeeded()
@@ -163,11 +160,15 @@ private fun TaskScreen(
     tasks: List<TaskEntity>,
     filter: TaskFilter,
     onFilter: (TaskFilter) -> Unit,
+    onNew: () -> Unit,
     onEdit: (TaskEntity) -> Unit,
     onComplete: (TaskEntity, Boolean) -> Unit,
     onDelete: (Long) -> Unit,
 ) {
-    Text("日程管理", style = MaterialTheme.typography.headlineMedium)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("日程管理", modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+        Button(onClick = onNew) { Text("新建日程 +") }
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -183,10 +184,7 @@ private fun TaskScreen(
                 contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
                 border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             ) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 1.dp, vertical = 9.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 1.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
                     Text(item.label, fontSize = 11.sp, maxLines = 1, textAlign = TextAlign.Center)
                 }
             }
@@ -204,20 +202,13 @@ private fun TaskScreen(
     }
     if (visible.isEmpty()) Text("暂无${filter.label}日程")
     else LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(visible, key = { it.id }) { task ->
-            TaskCard(task, { onComplete(task, it) }, { onEdit(task) }, { onDelete(task.id) })
-        }
+        items(visible, key = { it.id }) { task -> TaskCard(task, { onComplete(task, it) }, { onEdit(task) }, { onDelete(task.id) }) }
     }
 }
 
 @Composable
 private fun UrgentBadge(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .size(36.dp)
-            .border(BorderStroke(2.dp, urgentRed), CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
+    Box(Modifier.size(36.dp).border(BorderStroke(2.dp, urgentRed), CircleShape).then(modifier), contentAlignment = Alignment.Center) {
         Text("急", color = urgentRed, fontSize = 20.sp, fontWeight = FontWeight.Bold)
     }
 }
@@ -227,17 +218,15 @@ private fun TaskCard(task: TaskEntity, onComplete: (Boolean) -> Unit, onEdit: ()
     val isUrgent = task.priority == "URGENT"
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (isUrgent) UrgentBadge(Modifier.padding(end = 6.dp))
                 Text(task.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 TextButton(onClick = { onComplete(!task.isCompleted) }) { Text(if (task.isCompleted) "撤销" else "完成") }
                 TextButton(onClick = onEdit) { Text("编辑") }
                 TextButton(onClick = onDelete) { Text("删除") }
             }
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(start = if (isUrgent) 8.dp else 0.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
+            Column(Modifier.fillMaxWidth().padding(start = if (isUrgent) 8.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (task.content.isNotBlank()) Text("日程内容：${task.content}", style = MaterialTheme.typography.bodySmall)
                 task.assignee.takeIf { it.isNotBlank() }?.let { Text("负责人：$it", style = MaterialTheme.typography.bodySmall) }
                 Text("记录时间：${formatDateTime(task.createdAtMillis)}", style = MaterialTheme.typography.bodySmall)
                 task.dueAtMillis?.let { Text("截止时间：${formatDateTime(it)}", style = MaterialTheme.typography.bodySmall) }
@@ -295,6 +284,7 @@ private fun ReportsScreen(tasks: List<TaskEntity>, weekly: Boolean, onWeeklyChan
                         if (task.priority == "URGENT") UrgentBadge(Modifier.padding(end = 6.dp))
                         Text(task.title, style = MaterialTheme.typography.titleMedium)
                     }
+                    if (task.content.isNotBlank()) Text(task.content)
                     task.completedAtMillis?.let { Text("完成时间：${formatDateTime(it)}", style = MaterialTheme.typography.bodySmall) }
                 }
             }
@@ -304,9 +294,10 @@ private fun ReportsScreen(tasks: List<TaskEntity>, weekly: Boolean, onWeeklyChan
 }
 
 @Composable
-private fun TaskDialog(task: TaskEntity? = null, onDismiss: () -> Unit, onSave: (String, Long?, Long?, Boolean, String) -> Unit) {
+private fun TaskDialog(task: TaskEntity? = null, onDismiss: () -> Unit, onSave: (String, String, Long?, Long?, Boolean, String) -> Unit) {
     val context = LocalContext.current
     var title by remember(task) { mutableStateOf(task?.title.orEmpty()) }
+    var content by remember(task) { mutableStateOf(task?.content.orEmpty()) }
     var assignee by remember(task) { mutableStateOf(task?.assignee.orEmpty()) }
     var urgent by remember(task) { mutableStateOf(task?.priority == "URGENT") }
     var due by remember(task) { mutableLongStateOf(task?.dueAtMillis ?: 0L) }
@@ -317,6 +308,7 @@ private fun TaskDialog(task: TaskEntity? = null, onDismiss: () -> Unit, onSave: 
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { OutlinedTextField(title, { title = it }, label = { Text("日程标题") }, singleLine = true) }
+                item { OutlinedTextField(content, { content = it }, label = { Text("日程内容（可选）") }, minLines = 3) }
                 item { OutlinedTextField(assignee, { assignee = it }, label = { Text("负责人（可选）") }, singleLine = true) }
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -332,7 +324,7 @@ private fun TaskDialog(task: TaskEntity? = null, onDismiss: () -> Unit, onSave: 
         },
         confirmButton = {
             TextButton(enabled = title.isNotBlank(), onClick = {
-                onSave(title.trim(), due.takeIf { it > 0L }, reminder.takeIf { it > 0L }, urgent, assignee.trim())
+                onSave(title.trim(), content.trim(), due.takeIf { it > 0L }, reminder.takeIf { it > 0L }, urgent, assignee.trim())
             }) { Text("保存") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },

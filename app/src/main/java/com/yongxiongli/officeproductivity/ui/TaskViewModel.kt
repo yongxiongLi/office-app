@@ -16,12 +16,12 @@ class TaskViewModel(private val repository: TaskRepository) : ViewModel() {
     fun canScheduleExactAlarms(): Boolean = repository.canScheduleExactAlarms()
     fun openExactAlarmPermissionSettings() = repository.openExactAlarmPermissionSettings()
 
-    fun addTask(title: String, dueAtMillis: Long?, reminderAtMillis: Long?, urgent: Boolean, assignee: String) {
-        viewModelScope.launch { repository.addTask(title, dueAtMillis, reminderAtMillis, urgent, assignee) }
+    fun addTask(title: String, content: String, dueAtMillis: Long?, reminderAtMillis: Long?, urgent: Boolean, assignee: String) {
+        viewModelScope.launch { repository.addTask(title, content, dueAtMillis, reminderAtMillis, urgent, assignee) }
     }
 
-    fun updateTask(taskId: Long, title: String, dueAtMillis: Long?, reminderAtMillis: Long?, urgent: Boolean, assignee: String) {
-        viewModelScope.launch { repository.updateTask(taskId, title, dueAtMillis, reminderAtMillis, urgent, assignee) }
+    fun updateTask(taskId: Long, title: String, content: String, dueAtMillis: Long?, reminderAtMillis: Long?, urgent: Boolean, assignee: String) {
+        viewModelScope.launch { repository.updateTask(taskId, title, content, dueAtMillis, reminderAtMillis, urgent, assignee) }
     }
 
     fun updateMeeting(meetingId: Long, title: String, meetingAtMillis: Long, reminderAtMillis: Long?, participants: String, notes: String) {

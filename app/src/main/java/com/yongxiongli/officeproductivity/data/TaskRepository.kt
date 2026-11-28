@@ -13,11 +13,20 @@ class TaskRepository(
     val tasks: Flow<List<TaskEntity>> = taskDao.observeTasks()
     val meetings: Flow<List<MeetingEntity>> = meetingDao.observeMeetings()
 
-    suspend fun addTask(title: String, dueAtMillis: Long?, reminderAtMillis: Long?, urgent: Boolean, assignee: String, meetingId: Long? = null) {
+    suspend fun addTask(
+        title: String,
+        content: String,
+        dueAtMillis: Long?,
+        reminderAtMillis: Long?,
+        urgent: Boolean,
+        assignee: String,
+        meetingId: Long? = null,
+    ) {
         val cleanTitle = title.trim()
         val id = taskDao.insert(
             TaskEntity(
                 title = cleanTitle,
+                content = content.trim(),
                 dueAtMillis = dueAtMillis,
                 reminderAtMillis = reminderAtMillis,
                 priority = if (urgent) "URGENT" else "MEDIUM",
@@ -28,9 +37,17 @@ class TaskRepository(
         reminderAtMillis?.let { reminderScheduler.schedule(id, cleanTitle, it) }
     }
 
-    suspend fun updateTask(taskId: Long, title: String, dueAtMillis: Long?, reminderAtMillis: Long?, urgent: Boolean, assignee: String) {
+    suspend fun updateTask(
+        taskId: Long,
+        title: String,
+        content: String,
+        dueAtMillis: Long?,
+        reminderAtMillis: Long?,
+        urgent: Boolean,
+        assignee: String,
+    ) {
         val cleanTitle = title.trim()
-        taskDao.updateDetails(taskId, cleanTitle, dueAtMillis, reminderAtMillis, if (urgent) "URGENT" else "MEDIUM", assignee.trim())
+        taskDao.updateDetails(taskId, cleanTitle, content.trim(), dueAtMillis, reminderAtMillis, if (urgent) "URGENT" else "MEDIUM", assignee.trim())
         reminderScheduler.cancel(taskId)
         reminderAtMillis?.let { reminderScheduler.schedule(taskId, cleanTitle, it) }
     }
@@ -76,7 +93,7 @@ class TaskRepository(
             ),
         )
         meetingReminderAtMillis?.let { reminderScheduler.scheduleMeeting(meetingId, cleanTitle, it) }
-        if (actionTitle.isNotBlank()) addTask(actionTitle, actionDueAtMillis, actionReminderAtMillis, actionUrgent, actionAssignee, meetingId)
+        if (actionTitle.isNotBlank()) addTask(actionTitle, "", actionDueAtMillis, actionReminderAtMillis, actionUrgent, actionAssignee, meetingId)
     }
 
     suspend fun deleteMeeting(meetingId: Long) {
