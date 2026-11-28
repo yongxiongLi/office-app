@@ -3,6 +3,7 @@ package com.yongxiongli.officeproductivity.ui
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,8 +13,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -201,7 +204,10 @@ private fun TaskScreen(
 
 @Composable
 private fun UrgentBadge(modifier: Modifier = Modifier) {
-    Box(Modifier.size(36.dp).then(modifier).border(BorderStroke(2.dp, urgentRed), RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
+    Box(
+        modifier = modifier.size(36.dp).border(BorderStroke(2.dp, urgentRed), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
         Text("急", color = urgentRed, fontSize = 20.sp, fontWeight = FontWeight.Bold)
     }
 }
