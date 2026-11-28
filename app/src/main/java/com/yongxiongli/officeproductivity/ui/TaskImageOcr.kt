@@ -47,26 +47,38 @@ internal fun TaskImageOcrInput(onTextRecognized: (String) -> Unit) {
                         if (result.text.isBlank()) {
                             message = "没有识别到文字，请尝试更清晰的图片。"
                         } else {
-                            // Use OCR bounding-box height as a visual font-size heuristic for the image headline.
                             val headline = result.textBlocks
                                 .flatMap { it.lines }
                                 .filter { it.text.isNotBlank() }
-                                .maxByOrNull { line -> line.boundingBox?.height() ?: 0 }
-                            val recognizedLines = result.text.lines().map { line ->
-                                Regex("^\\s*参观事由\\s*[:：]").replaceFirst(line, "日程内容：")
-                            }
-                            val recognizedText = if (headline == null) {
-                                recognizedLines.joinToString("\n")
-                            } else {
-                                buildString {
-                                    append("图片大标题：").append(headline.text.trim()).append('\n')
-                                    append(
-                                        recognizedLines
-                                            .filterNot { it.trim() == headline.text.trim() }
-                                            .joinToString("\n"),
-                                    )
+                                .filter { line ->
+                                    line.boundingBox != null &&
+                                        !Regex("经办人|参观事由|参观时间|加急|紧急", RegexOption.IGNORE_CASE)
+                                            .containsMatchIn(line.text)
                                 }
-                            }
+                                .maxByOrNull { line -> line.boundingBox?.height() ?: 0 }
+
+                            val lines = result.text.lines().map { it.trim() }.filter { it.isNotBlank() }
+                            val recognizedText = buildString {
+                                if (headline != null) {
+                                    append("图片大标题：").append(headline.text.trim()).append('\n')
+                                }
+                                lines.forEach { line ->
+                                    when {
+                                        Regex("^经办人\\s*[:：]").containsMatchIn(line) ->
+                                            append(line.replace(Regex("^经办人\\s*[:：]\\s*"), "负责人："))
+                                        Regex("^参观事由\\s*[:：]").containsMatchIn(line) ->
+                                            append(line.replace(Regex("^参观事由\\s*[:：]\\s*"), "日程内容："))
+                                        Regex("^参观时间\\s*[:：]").containsMatchIn(line) ->
+                                            append(line.replace(Regex("^参观时间\\s*[:：]\\s*"), "日程时间："))
+                                        Regex("加急|紧急|urgent", RegexOption.IGNORE_CASE).containsMatchIn(line) ->
+                                            append("加急：是")
+                                        else -> {
+                                            // Deliberately ignore OCR lines that are not schedule fields.
+                                        }
+                                    }
+                                    if (isNotEmpty() && last() != '\n') append('\n')
+                                }
+                            }.trim()
                             onTextRecognized(recognizedText)
                             message = "图片文字已识别并填入，可检查或修改字段。"
                         }
