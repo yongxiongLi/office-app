@@ -316,6 +316,7 @@ private fun ReportsScreen(tasks: List<TaskEntity>, monthly: Boolean, onMonthlyCh
 @Composable
 private fun TaskDialog(task: TaskEntity? = null, onDismiss: () -> Unit, onSave: (String, String, Long?, Long?, Boolean, String) -> Unit) {
     val context = LocalContext.current
+    var pasteText by remember(task) { mutableStateOf("") }
     var title by remember(task) { mutableStateOf(task?.title.orEmpty()) }
     var content by remember(task) { mutableStateOf(task?.content.orEmpty()) }
     var assignee by remember(task) { mutableStateOf(task?.assignee.orEmpty()) }
@@ -327,6 +328,30 @@ private fun TaskDialog(task: TaskEntity? = null, onDismiss: () -> Unit, onSave: 
         title = { Text(if (task == null) "新建日程" else "编辑日程") },
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    OutlinedTextField(
+                        value = pasteText,
+                        onValueChange = { pasteText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("粘贴日程内容，自动提取信息") },
+                        placeholder = { Text("例如：标题：项目评审\n负责人：张三\n日程时间：2026-12-01 14:30") },
+                        minLines = 3,
+                    )
+                }
+                item {
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            val draft = extractTaskDraft(pasteText)
+                            if (draft.title.isNotBlank()) title = draft.title
+                            if (draft.content.isNotBlank()) content = draft.content
+                            if (draft.assignee.isNotBlank()) assignee = draft.assignee
+                            draft.dueAtMillis?.let { due = it }
+                            draft.reminderAtMillis?.let { reminder = it }
+                            if (draft.urgent) urgent = true
+                        },
+                    ) { Text("识别并填入日程字段") }
+                }
                 item { OutlinedTextField(title, { title = it }, label = { Text("日程标题") }, singleLine = true) }
                 item { OutlinedTextField(content, { content = it }, label = { Text("日程内容（可选）") }, minLines = 3) }
                 item { OutlinedTextField(assignee, { assignee = it }, label = { Text("负责人（可选）") }, singleLine = true) }
@@ -349,6 +374,87 @@ private fun TaskDialog(task: TaskEntity? = null, onDismiss: () -> Unit, onSave: 
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
+}
+
+private data class ExtractedTaskDraft(
+    val title: String = "",
+    val content: String = "",
+    val assignee: String = "",
+    val dueAtMillis: Long? = null,
+    val reminderAtMillis: Long? = null,
+    val urgent: Boolean = false,
+)
+
+private fun extractTaskDraft(rawText: String): ExtractedTaskDraft {
+    val lines = rawText.lines().map { it.trim() }.filter { it.isNotBlank() }
+    if (lines.isEmpty()) return ExtractedTaskDraft()
+
+    val titleLabels = setOf("标题", "日程标题", "任务", "title")
+    val contentLabels = setOf("内容", "日程内容", "描述", "详情", "content", "description")
+    val assigneeLabels = setOf("负责人", "执行人", "经办人", "assignee", "owner")
+    val dueLabels = setOf("日程时间", "截止时间", "截止日期", "到期时间", "时间", "due", "deadline")
+    val reminderLabels = setOf("提醒时间", "提醒", "reminder")
+    val labelPattern = Regex("^([^:：]{1,12})\\s*[:：]\\s*(.*)$")
+    val contentLines = mutableListOf<String>()
+    val fallbackLines = mutableListOf<String>()
+    var title = ""
+    var assignee = ""
+    var due: Long? = null
+    var reminder: Long? = null
+    var urgent = false
+
+    for (line in lines) {
+        val match = labelPattern.find(line)
+        val label = match?.groupValues?.get(1)?.trim()?.lowercase()
+        val value = match?.groupValues?.get(2)?.trim().orEmpty()
+        when {
+            label in titleLabels -> title = value
+            label in contentLabels -> if (value.isNotBlank()) contentLines += value
+            label in assigneeLabels -> assignee = value
+            label in dueLabels -> due = parseDateTime(value) ?: due
+            label in reminderLabels -> reminder = parseDateTime(value) ?: reminder
+            else -> {
+                if (Regex("加急|紧急|urgent", RegexOption.IGNORE_CASE).containsMatchIn(line)) urgent = true
+                if (label == null && (parseDateTime(line) != null || line.contains("加急") || line.contains("紧急"))) {
+                    if (due == null) due = parseDateTime(line)
+                } else {
+                    fallbackLines += line
+                }
+            }
+        }
+    }
+
+    if (title.isBlank() && fallbackLines.isNotEmpty()) title = fallbackLines.removeAt(0)
+    contentLines += fallbackLines
+    return ExtractedTaskDraft(
+        title = title.trim(),
+        content = contentLines.joinToString("\n").trim(),
+        assignee = assignee.trim(),
+        dueAtMillis = due,
+        reminderAtMillis = reminder,
+        urgent = urgent,
+    )
+}
+
+private fun parseDateTime(text: String): Long? {
+    val match = Regex("(\\d{4})[-/.年](\\d{1,2})[-/.月](\\d{1,2})(?:日)?(?:\\s*(\\d{1,2})[:：](\\d{1,2}))?").find(text) ?: return null
+    return runCatching {
+        val year = match.groupValues[1].toInt()
+        val month = match.groupValues[2].toInt()
+        val day = match.groupValues[3].toInt()
+        val hour = match.groupValues[4].ifBlank { "0" }.toInt()
+        val minute = match.groupValues[5].ifBlank { "0" }.toInt()
+        Calendar.getInstance().apply {
+            isLenient = false
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, month - 1)
+            set(Calendar.DAY_OF_MONTH, day)
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }.getOrNull()
 }
 
 @Composable
