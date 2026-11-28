@@ -384,10 +384,10 @@ private fun extractTaskDraft(rawText: String): ExtractedTaskDraft {
     val lines = rawText.lines().map { it.trim() }.filter { it.isNotBlank() }
     if (lines.isEmpty()) return ExtractedTaskDraft()
 
-    val titleLabels = setOf("标题", "日程标题", "任务", "title")
+    val titleLabels = setOf("标题", "日程标题", "图片大标题", "大标题", "任务", "title")
     val contentLabels = setOf("内容", "日程内容", "描述", "详情", "content", "description")
     val assigneeLabels = setOf("负责人", "执行人", "经办人", "assignee", "owner")
-    val dueLabels = setOf("日程时间", "截止时间", "截止日期", "到期时间", "时间", "due", "deadline")
+    val dueLabels = setOf("日程时间", "参观时间", "截止时间", "截止日期", "到期时间", "时间", "due", "deadline")
     val reminderLabels = setOf("提醒时间", "提醒", "reminder")
     val labelPattern = Regex("^([^:：]{1,12})\\s*[:：]\\s*(.*)$")
     val contentLines = mutableListOf<String>()
