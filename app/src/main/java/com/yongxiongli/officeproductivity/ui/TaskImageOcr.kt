@@ -52,13 +52,16 @@ internal fun TaskImageOcrInput(onTextRecognized: (String) -> Unit) {
                                 .flatMap { it.lines }
                                 .filter { it.text.isNotBlank() }
                                 .maxByOrNull { line -> line.boundingBox?.height() ?: 0 }
+                            val recognizedLines = result.text.lines().map { line ->
+                                Regex("^\\s*参观事由\\s*[:：]").replaceFirst(line, "日程内容：")
+                            }
                             val recognizedText = if (headline == null) {
-                                result.text
+                                recognizedLines.joinToString("\n")
                             } else {
                                 buildString {
                                     append("图片大标题：").append(headline.text.trim()).append('\n')
                                     append(
-                                        result.text.lines()
+                                        recognizedLines
                                             .filterNot { it.trim() == headline.text.trim() }
                                             .joinToString("\n"),
                                     )
