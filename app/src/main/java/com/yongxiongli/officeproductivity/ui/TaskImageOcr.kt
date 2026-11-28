@@ -47,7 +47,24 @@ internal fun TaskImageOcrInput(onTextRecognized: (String) -> Unit) {
                         if (result.text.isBlank()) {
                             message = "没有识别到文字，请尝试更清晰的图片。"
                         } else {
-                            onTextRecognized(result.text)
+                            // Use OCR bounding-box height as a visual font-size heuristic for the image headline.
+                            val headline = result.textBlocks
+                                .flatMap { it.lines }
+                                .filter { it.text.isNotBlank() }
+                                .maxByOrNull { line -> line.boundingBox?.height() ?: 0 }
+                            val recognizedText = if (headline == null) {
+                                result.text
+                            } else {
+                                buildString {
+                                    append("图片大标题：").append(headline.text.trim()).append('\n')
+                                    append(
+                                        result.text.lines()
+                                            .filterNot { it.trim() == headline.text.trim() }
+                                            .joinToString("\n"),
+                                    )
+                                }
+                            }
+                            onTextRecognized(recognizedText)
                             message = "图片文字已识别并填入，可检查或修改字段。"
                         }
                     }
