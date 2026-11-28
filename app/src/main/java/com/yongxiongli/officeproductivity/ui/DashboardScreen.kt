@@ -2,6 +2,9 @@ package com.yongxiongli.officeproductivity.ui
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -158,13 +161,9 @@ private fun HomeMenuItem(title: String, description: String, onClick: () -> Unit
 
 @Composable
 private fun TaskScreen(
-    tasks: List<TaskEntity>,
-    filter: TaskFilter,
-    onFilter: (TaskFilter) -> Unit,
-    onNew: () -> Unit,
-    onEdit: (TaskEntity) -> Unit,
-    onComplete: (TaskEntity, Boolean) -> Unit,
-    onDelete: (Long) -> Unit,
+    tasks: List<TaskEntity>, filter: TaskFilter, onFilter: (TaskFilter) -> Unit,
+    onNew: () -> Unit, onEdit: (TaskEntity) -> Unit,
+    onComplete: (TaskEntity, Boolean) -> Unit, onDelete: (Long) -> Unit,
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("日程管理", modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
@@ -174,8 +173,7 @@ private fun TaskScreen(
         TaskFilter.entries.forEach { item ->
             val selected = item == filter
             Surface(
-                onClick = { onFilter(item) },
-                modifier = Modifier.weight(1f).heightIn(min = 36.dp),
+                onClick = { onFilter(item) }, modifier = Modifier.weight(1f).heightIn(min = 36.dp),
                 shape = RoundedCornerShape(50),
                 color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
                 contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
@@ -263,17 +261,45 @@ private fun MeetingsScreen(meetings: List<MeetingEntity>, onNew: () -> Unit, onE
 
 @Composable
 private fun ReportsScreen(tasks: List<TaskEntity>, monthly: Boolean, onMonthlyChange: (Boolean) -> Unit) {
-    val startCalendar = Calendar.getInstance().apply {
-        if (monthly) set(Calendar.DAY_OF_MONTH, 1) else set(Calendar.DAY_OF_WEEK, firstDayOfWeek)
+    val context = LocalContext.current
+    val now = System.currentTimeMillis()
+    val weekStart = Calendar.getInstance().apply {
+        timeInMillis = now
+        set(Calendar.DAY_OF_WEEK, firstDayOfWeek)
         set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-    }
-    val start = startCalendar.timeInMillis
-    val completed = tasks.filter { it.isCompleted && (it.completedAtMillis ?: 0L) >= start }
+    }.timeInMillis
+    val monthStart = Calendar.getInstance().apply {
+        timeInMillis = now
+        set(Calendar.DAY_OF_MONTH, 1)
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val selectedStart = if (monthly) monthStart else weekStart
+    val completed = tasks.filter { it.isCompleted && (it.completedAtMillis ?: 0L) >= selectedStart }
     val unfinished = tasks.filterNot { it.isCompleted }
+
+    val createCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri != null) {
+            val weeklyDone = tasks.filter { it.isCompleted && (it.completedAtMillis ?: 0L) >= weekStart }
+            val monthlyDone = tasks.filter { it.isCompleted && (it.completedAtMillis ?: 0L) >= monthStart }
+            val csv = buildReportCsv(
+                weeklyDone, tasks.filterNot { it.isCompleted },
+                monthlyDone, tasks.filterNot { it.isCompleted },
+            )
+            val saved = runCatching {
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
+                    writer.write("\uFEFF")
+                    writer.write(csv)
+                } ?: error("无法写入导出文件")
+            }.isSuccess
+            Toast.makeText(context, if (saved) "周报和月报已导出" else "导出失败，请重试", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     Text("周报 / 月报", style = MaterialTheme.typography.headlineMedium)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (!monthly) Button(onClick = { onMonthlyChange(false) }) { Text("周报") } else OutlinedButton(onClick = { onMonthlyChange(false) }) { Text("周报") }
         if (monthly) Button(onClick = { onMonthlyChange(true) }) { Text("月报") } else OutlinedButton(onClick = { onMonthlyChange(true) }) { Text("月报") }
+        OutlinedButton(onClick = { createCsv.launch("周报月报.csv") }) { Text("导出") }
     }
     Text(if (monthly) "本月完成 ${completed.size} 项" else "本周完成 ${completed.size} 项", style = MaterialTheme.typography.titleLarge)
     val tableScroll = rememberScrollState()
@@ -281,20 +307,36 @@ private fun ReportsScreen(tasks: List<TaskEntity>, monthly: Boolean, onMonthlyCh
         item { Text("已完成日程", style = MaterialTheme.typography.titleMedium) }
         item { ReportTableHeader(tableScroll) }
         if (completed.isEmpty()) item { Text("该时间段还没有已完成日程。") }
-        else items(completed, key = { "completed-${it.id}" }) { task ->
-            ReportTaskRow(task, tableScroll, completed = true)
-        }
+        else items(completed, key = { "completed-${it.id}" }) { task -> ReportTaskRow(task, tableScroll, completed = true) }
 
         item { Text("未完成日程（${unfinished.size}）", style = MaterialTheme.typography.titleLarge) }
-        if (unfinished.isEmpty()) {
-            item { Text("当前没有未完成日程。") }
-        } else {
+        if (unfinished.isEmpty()) item { Text("当前没有未完成日程。") }
+        else {
             item { ReportTableHeader(tableScroll) }
-            items(unfinished, key = { "unfinished-${it.id}" }) { task ->
-                ReportTaskRow(task, tableScroll, completed = false)
-            }
+            items(unfinished, key = { "unfinished-${it.id}" }) { task -> ReportTaskRow(task, tableScroll, completed = false) }
         }
     }
+}
+
+private fun csvCell(value: String): String = "\"${value.replace("\"", "\"\"")}\""
+
+private fun buildReportCsv(
+    weeklyDone: List<TaskEntity>, weeklyUnfinished: List<TaskEntity>,
+    monthlyDone: List<TaskEntity>, monthlyUnfinished: List<TaskEntity>,
+): String = buildString {
+    appendLine("报表,状态,日程标题,日程内容,负责人,完成时间")
+    fun section(name: String, status: String, tasks: List<TaskEntity>, isCompleted: Boolean) {
+        tasks.forEach { task ->
+            appendLine(listOf(
+                name, status, task.title, task.content, task.assignee,
+                if (isCompleted) task.completedAtMillis?.let { formatDateTime(it) }.orEmpty() else "",
+            ).joinToString(",", transform = ::csvCell))
+        }
+    }
+    section("周报", "已完成", weeklyDone, true)
+    section("周报", "未完成", weeklyUnfinished, false)
+    section("月报", "已完成", monthlyDone, true)
+    section("月报", "未完成", monthlyUnfinished, false)
 }
 
 @Composable
@@ -310,22 +352,17 @@ private fun ReportTableHeader(scrollState: androidx.compose.foundation.ScrollSta
 @Composable
 private fun ReportTaskRow(task: TaskEntity, scrollState: androidx.compose.foundation.ScrollState, completed: Boolean) {
     Row(Modifier.horizontalScroll(scrollState)) {
-        ReportTableCell(task.title, Modifier.width(150.dp), title = true)
+        ReportTableCell(task.title, Modifier.width(150.dp), title = !completed)
         ReportTableCell(task.content.ifBlank { "—" }, Modifier.width(260.dp))
         ReportTableCell(task.assignee.ifBlank { "—" }, Modifier.width(120.dp))
-        ReportTableCell(
-            if (completed) task.completedAtMillis?.let { formatDateTime(it) } ?: "—" else "—",
-            Modifier.width(170.dp),
-        )
+        ReportTableCell(if (completed) task.completedAtMillis?.let { formatDateTime(it) } ?: "—" else "—", Modifier.width(170.dp))
     }
 }
 
 @Composable
 private fun ReportTableCell(value: String, modifier: Modifier = Modifier, header: Boolean = false, title: Boolean = false) {
     Box(
-        modifier = modifier
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+        modifier = modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant).padding(horizontal = 10.dp, vertical = 10.dp),
         contentAlignment = if (header) Alignment.Center else Alignment.CenterStart,
     ) {
         Text(
@@ -347,7 +384,6 @@ private fun TaskDialog(task: TaskEntity? = null, onDismiss: () -> Unit, onSave: 
     var urgent by remember(task) { mutableStateOf(task?.priority == "URGENT") }
     var due by remember(task) { mutableLongStateOf(task?.dueAtMillis ?: 0L) }
     var reminder by remember(task) { mutableLongStateOf(task?.reminderAtMillis ?: 0L) }
-
     val applyExtractedText: (String) -> Unit = { text ->
         pasteText = text
         val draft = extractTaskDraft(text)
@@ -358,7 +394,6 @@ private fun TaskDialog(task: TaskEntity? = null, onDismiss: () -> Unit, onSave: 
         draft.reminderAtMillis?.let { reminder = it }
         if (draft.urgent) urgent = true
     }
-
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (task == null) "新建日程" else "编辑日程") },
@@ -366,20 +401,13 @@ private fun TaskDialog(task: TaskEntity? = null, onDismiss: () -> Unit, onSave: 
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     OutlinedTextField(
-                        value = pasteText,
-                        onValueChange = { pasteText = it },
-                        modifier = Modifier.fillMaxWidth(),
+                        value = pasteText, onValueChange = { pasteText = it }, modifier = Modifier.fillMaxWidth(),
                         label = { Text("粘贴日程内容，自动提取信息") },
-                        placeholder = { Text("例如：标题：项目评审\n负责人：张三\n日程时间：2026-12-01 14:30") },
-                        minLines = 3,
+                        placeholder = { Text("例如：标题：项目评审\n负责人：张三\n日程时间：2026-12-01 14:30") }, minLines = 3,
                     )
                 }
                 item { TaskImageOcrInput(onTextRecognized = applyExtractedText) }
-                item {
-                    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { applyExtractedText(pasteText) }) {
-                        Text("识别并填入日程字段")
-                    }
-                }
+                item { OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { applyExtractedText(pasteText) }) { Text("识别并填入日程字段") } }
                 item { OutlinedTextField(title, { title = it }, label = { Text("日程标题") }, singleLine = true) }
                 item { OutlinedTextField(content, { content = it }, label = { Text("日程内容（可选）") }, minLines = 3) }
                 item { OutlinedTextField(assignee, { assignee = it }, label = { Text("负责人（可选）") }, singleLine = true) }
@@ -395,28 +423,19 @@ private fun TaskDialog(task: TaskEntity? = null, onDismiss: () -> Unit, onSave: 
                 item { if (reminder > 0L) TextButton(onClick = { reminder = 0L }) { Text("清除提醒时间") } }
             }
         },
-        confirmButton = {
-            TextButton(enabled = title.isNotBlank(), onClick = {
-                onSave(title.trim(), content.trim(), due.takeIf { it > 0L }, reminder.takeIf { it > 0L }, urgent, assignee.trim())
-            }) { Text("保存") }
-        },
+        confirmButton = { TextButton(enabled = title.isNotBlank(), onClick = { onSave(title.trim(), content.trim(), due.takeIf { it > 0L }, reminder.takeIf { it > 0L }, urgent, assignee.trim()) }) { Text("保存") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }
 
 private data class ExtractedTaskDraft(
-    val title: String = "",
-    val content: String = "",
-    val assignee: String = "",
-    val dueAtMillis: Long? = null,
-    val reminderAtMillis: Long? = null,
-    val urgent: Boolean = false,
+    val title: String = "", val content: String = "", val assignee: String = "",
+    val dueAtMillis: Long? = null, val reminderAtMillis: Long? = null, val urgent: Boolean = false,
 )
 
 private fun extractTaskDraft(rawText: String): ExtractedTaskDraft {
     val lines = rawText.lines().map { it.trim() }.filter { it.isNotBlank() }
     if (lines.isEmpty()) return ExtractedTaskDraft()
-
     val titleLabels = setOf("标题", "日程标题", "图片大标题", "大标题", "任务", "title")
     val contentLabels = setOf("内容", "日程内容", "描述", "详情", "content", "description")
     val assigneeLabels = setOf("负责人", "执行人", "经办人", "assignee", "owner")
@@ -425,12 +444,7 @@ private fun extractTaskDraft(rawText: String): ExtractedTaskDraft {
     val labelPattern = Regex("^([^:：]{1,12})\\s*[:：]\\s*(.*)$")
     val contentLines = mutableListOf<String>()
     val fallbackLines = mutableListOf<String>()
-    var title = ""
-    var assignee = ""
-    var due: Long? = null
-    var reminder: Long? = null
-    var urgent = false
-
+    var title = ""; var assignee = ""; var due: Long? = null; var reminder: Long? = null; var urgent = false
     for (line in lines) {
         val match = labelPattern.find(line)
         val label = match?.groupValues?.get(1)?.trim()?.lowercase()
@@ -445,50 +459,31 @@ private fun extractTaskDraft(rawText: String): ExtractedTaskDraft {
                 if (Regex("加急|紧急|urgent", RegexOption.IGNORE_CASE).containsMatchIn(line)) urgent = true
                 if (label == null && (parseDateTime(line) != null || line.contains("加急") || line.contains("紧急"))) {
                     if (due == null) due = parseDateTime(line)
-                } else {
-                    fallbackLines += line
-                }
+                } else fallbackLines += line
             }
         }
     }
-
     if (title.isBlank() && fallbackLines.isNotEmpty()) title = fallbackLines.removeAt(0)
     contentLines += fallbackLines
-    return ExtractedTaskDraft(
-        title = title.trim(),
-        content = contentLines.joinToString("\n").trim(),
-        assignee = assignee.trim(),
-        dueAtMillis = due,
-        reminderAtMillis = reminder,
-        urgent = urgent,
-    )
+    return ExtractedTaskDraft(title.trim(), contentLines.joinToString("\n").trim(), assignee.trim(), due, reminder, urgent)
 }
 
 private fun parseDateTime(text: String): Long? {
     val match = Regex("(\\d{4})[-/.年](\\d{1,2})[-/.月](\\d{1,2})(?:日)?(?:\\s*(\\d{1,2})[:：](\\d{1,2}))?").find(text) ?: return null
     return runCatching {
-        val year = match.groupValues[1].toInt()
-        val month = match.groupValues[2].toInt()
-        val day = match.groupValues[3].toInt()
-        val hour = match.groupValues[4].ifBlank { "0" }.toInt()
-        val minute = match.groupValues[5].ifBlank { "0" }.toInt()
+        val year = match.groupValues[1].toInt(); val month = match.groupValues[2].toInt(); val day = match.groupValues[3].toInt()
+        val hour = match.groupValues[4].ifBlank { "0" }.toInt(); val minute = match.groupValues[5].ifBlank { "0" }.toInt()
         Calendar.getInstance().apply {
             isLenient = false
-            set(Calendar.YEAR, year)
-            set(Calendar.MONTH, month - 1)
-            set(Calendar.DAY_OF_MONTH, day)
-            set(Calendar.HOUR_OF_DAY, hour)
-            set(Calendar.MINUTE, minute)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
+            set(Calendar.YEAR, year); set(Calendar.MONTH, month - 1); set(Calendar.DAY_OF_MONTH, day)
+            set(Calendar.HOUR_OF_DAY, hour); set(Calendar.MINUTE, minute); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
         }.timeInMillis
     }.getOrNull()
 }
 
 @Composable
 private fun MeetingDialog(
-    meeting: MeetingEntity? = null,
-    onDismiss: () -> Unit,
+    meeting: MeetingEntity? = null, onDismiss: () -> Unit,
     onSave: (String, Long, Long?, String, String, String, String, Long?, Long?, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
@@ -530,12 +525,7 @@ private fun MeetingDialog(
                 }
             }
         },
-        confirmButton = {
-            TextButton(enabled = title.isNotBlank(), onClick = {
-                onSave(title.trim(), meetingTime, meetingReminder.takeIf { it > 0L }, participants, notes, action, owner,
-                    actionDue.takeIf { it > 0L }, actionReminder.takeIf { it > 0L }, actionUrgent)
-            }) { Text("保存") }
-        },
+        confirmButton = { TextButton(enabled = title.isNotBlank(), onClick = { onSave(title.trim(), meetingTime, meetingReminder.takeIf { it > 0L }, participants, notes, action, owner, actionDue.takeIf { it > 0L }, actionReminder.takeIf { it > 0L }, actionUrgent) }) { Text("保存") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }
@@ -559,8 +549,7 @@ private fun DateTimeButton(context: android.content.Context, timestamp: Long?, l
 }
 
 private fun isSameDay(first: Long, second: Long): Boolean {
-    val a = Calendar.getInstance().apply { timeInMillis = first }
-    val b = Calendar.getInstance().apply { timeInMillis = second }
+    val a = Calendar.getInstance().apply { timeInMillis = first }; val b = Calendar.getInstance().apply { timeInMillis = second }
     return a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
 }
 
