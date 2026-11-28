@@ -204,10 +204,7 @@ private fun TaskScreen(
 
 @Composable
 private fun UrgentBadge(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier.size(36.dp).border(BorderStroke(2.dp, urgentRed), CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
+    Box(Modifier.size(36.dp).then(modifier).border(BorderStroke(2.dp, urgentRed), CircleShape), contentAlignment = Alignment.Center) {
         Text("急", color = urgentRed, fontSize = 20.sp, fontWeight = FontWeight.Bold)
     }
 }
@@ -353,11 +350,11 @@ private fun MeetingDialog(
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { OutlinedTextField(title, { title = it }, label = { Text("会议标题") }, singleLine = true) }
+                item { OutlinedTextField(participants, { participants = it }, label = { Text("参与人") }, singleLine = true) }
+                item { OutlinedTextField(notes, { notes = it }, label = { Text("会议内容") }, minLines = 3) }
                 item { DateTimeButton(context, meetingTime, "选择会议时间") { meetingTime = it } }
                 item { DateTimeButton(context, meetingReminder.takeIf { it > 0L }, "设置会议提醒时间（可选）") { meetingReminder = it } }
                 item { if (meetingReminder > 0L) TextButton(onClick = { meetingReminder = 0L }) { Text("清除会议提醒") } }
-                item { OutlinedTextField(participants, { participants = it }, label = { Text("参与人") }, singleLine = true) }
-                item { OutlinedTextField(notes, { notes = it }, label = { Text("会议内容") }, minLines = 3) }
                 if (meeting == null) {
                     item { Text("行动项（可选，保存后会关联创建日程）", style = MaterialTheme.typography.titleSmall) }
                     item { OutlinedTextField(action, { action = it }, label = { Text("日程内容") }, singleLine = true) }
