@@ -68,7 +68,7 @@ fun DashboardScreen(viewModel: TaskViewModel, onReminderPermissionNeeded: () -> 
 
     Scaffold(
         floatingActionButton = {
-            if (page == AppPage.MEETINGS) Button(onClick = { editingMeeting = null; showMeetingDialog = true }) { Text("记录会议 +") }
+            if (page == AppPage.MEETINGS) Button(onClick = { editingMeeting = null; showMeetingDialog = true }) { Text("新建会议纪要 +") }
         },
     ) { padding ->
         Column(
@@ -137,7 +137,7 @@ private fun HomeScreen(onTasks: () -> Unit, onMeetings: () -> Unit, onReports: (
         Text("Flow办公", style = MaterialTheme.typography.headlineLarge)
         Text("请选择要使用的功能", style = MaterialTheme.typography.bodyLarge)
         HomeMenuItem("日程管理", "查看和管理日程、截止时间与提醒", onTasks)
-        HomeMenuItem("会议记录", "记录会议内容，并关联行动待办", onMeetings)
+        HomeMenuItem("会议纪要", "记录讨论内容，并把行动项关联到日程", onMeetings)
         HomeMenuItem("日报 / 周报", "汇总每日或每周已完成的工作", onReports)
     }
 }
@@ -235,9 +235,9 @@ private fun TaskCard(task: TaskEntity, onComplete: (Boolean) -> Unit, onEdit: ()
 
 @Composable
 private fun MeetingsScreen(meetings: List<MeetingEntity>, onEdit: (MeetingEntity) -> Unit, onDelete: (Long) -> Unit) {
-    Text("会议记录", style = MaterialTheme.typography.headlineMedium)
+    Text("会议纪要", style = MaterialTheme.typography.headlineMedium)
     Text("记录讨论内容，并把行动项关联到日程。")
-    if (meetings.isEmpty()) Text("还没有会议记录。点击“记录会议 +”开始添加。")
+    if (meetings.isEmpty()) Text("还没有会议纪要。点击“新建会议纪要 +”开始添加。")
     else LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(meetings, key = { it.id }) { meeting ->
             Card(Modifier.fillMaxWidth()) {
@@ -346,12 +346,12 @@ private fun MeetingDialog(
     var actionReminder by remember(meeting) { mutableLongStateOf(0L) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (meeting == null) "记录会议" else "编辑会议") },
+        title = { Text(if (meeting == null) "新建会议纪要" else "编辑会议纪要") },
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { OutlinedTextField(title, { title = it }, label = { Text("会议标题") }, singleLine = true) }
+                item { OutlinedTextField(notes, { notes = it }, label = { Text("会议纪要") }, minLines = 3) }
                 item { OutlinedTextField(participants, { participants = it }, label = { Text("参与人") }, singleLine = true) }
-                item { OutlinedTextField(notes, { notes = it }, label = { Text("会议内容") }, minLines = 3) }
                 item { DateTimeButton(context, meetingTime, "选择会议时间") { meetingTime = it } }
                 item { DateTimeButton(context, meetingReminder.takeIf { it > 0L }, "设置会议提醒时间（可选）") { meetingReminder = it } }
                 item { if (meetingReminder > 0L) TextButton(onClick = { meetingReminder = 0L }) { Text("清除会议提醒") } }
