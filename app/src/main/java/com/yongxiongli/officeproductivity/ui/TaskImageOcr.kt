@@ -22,7 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.Text
+import com.google.mlkit.vision.text.Text as MlKitText
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import kotlin.math.abs
@@ -36,9 +36,29 @@ private val scheduleFieldAliases = linkedMapOf(
     "日程内容" to listOf("参观事由", "日程内容", "内容"),
     "日程时间" to listOf("参观时间", "日程时间", "时间"),
 )
-private val ocrDateTimePattern = Regex("\\d{4}\\s*[-/.年]\\s*\\d{1,2}\\s*[-/.月]\\s*\\d{1,2}\\s*日?(?:\\s*(?:[Tt]|[ ,，]?)(?:\\d{1,2}\\s*(?:[:：时点])\\s*\\d{1,2}\\s*(?:分)?))?")
+private val datePattern = Regex("(\\d{4})\\s*(?:年|[-/.])\\s*(\\d{1,2})\\s*(?:月|[-/.])\\s*(\\d{1,2})\\s*日?")
+private val timePattern = Regex("(?:(上午|下午|中午|晚上|凌晨)\\s*)?(\\d{1,2})\\s*(?:[:：时点])\\s*(\\d{1,2})\\s*(?:分)?")
 
-private fun extractScheduleOcrFields(result: Text): String {
+private fun normalizeOcrDateTime(text: String): String? {
+    val date = datePattern.find(text) ?: return null
+    val year = date.groupValues[1].toIntOrNull() ?: return null
+    val month = date.groupValues[2].toIntOrNull() ?: return null
+    val day = date.groupValues[3].toIntOrNull() ?: return null
+    if (month !in 1..12 || day !in 1..31) return null
+
+    val time = timePattern.find(text)
+    var hour = time?.groupValues?.get(2)?.toIntOrNull() ?: 0
+    val minute = time?.groupValues?.get(3)?.toIntOrNull() ?: 0
+    if (hour !in 0..23 || minute !in 0..59) return null
+    when (time?.groupValues?.get(1)) {
+        "下午", "晚上" -> if (hour in 1..11) hour += 12
+        "中午" -> if (hour in 1..10) hour += 12
+        "凌晨", "上午" -> if (hour == 12) hour = 0
+    }
+    return "%04d-%02d-%02d %02d:%02d".format(year, month, day, hour, minute)
+}
+
+private fun extractScheduleOcrFields(result: MlKitText): String {
     val lines = result.textBlocks.flatMap { block -> block.lines }
         .filter { it.text.isNotBlank() }
         .map { OcrLine(it.text.trim(), it.boundingBox) }
@@ -61,8 +81,8 @@ private fun extractScheduleOcrFields(result: Text): String {
     val urgentFound = lines.any { Regex("加急|紧急|urgent", RegexOption.IGNORE_CASE).containsMatchIn(it.text) }
     val titleCandidates = lines.filter { line ->
         labeled(line) == null &&
-            !Regex("加急|紧急|urgent").containsMatchIn(line.text) &&
-            !ocrDateTimePattern.containsMatchIn(line.text)
+            !Regex("加急|紧急|urgent", RegexOption.IGNORE_CASE).containsMatchIn(line.text) &&
+            datePattern.find(line.text) == null
     }
     val heights = titleCandidates.mapNotNull { it.box?.height()?.takeIf { height -> height > 0 } }.sorted()
     val typicalHeight = heights.getOrNull(heights.size / 2) ?: 0
@@ -70,14 +90,12 @@ private fun extractScheduleOcrFields(result: Text): String {
         val height = line.box?.height() ?: 0
         typicalHeight == 0 || height >= typicalHeight * 1.2
     }
-    val titleLine = (prominent.ifEmpty { titleCandidates })
-        .minByOrNull { it.box?.top ?: Int.MAX_VALUE }
-        ?: titleCandidates.maxByOrNull { it.box?.height() ?: 0 }
+    val titleLine = (prominent.ifEmpty { titleCandidates }).minByOrNull { it.box?.top ?: Int.MAX_VALUE }
 
     fun rightColumnValue(label: LabeledOcrLine): String {
-        if (label.inlineValue.isNotBlank()) {
-            if (label.field != "日程时间") return label.inlineValue
-            return ocrDateTimePattern.find(label.inlineValue)?.value.orEmpty()
+        if (label.field != "日程时间" && label.inlineValue.isNotBlank()) return label.inlineValue
+        if (label.field == "日程时间" && label.inlineValue.isNotBlank()) {
+            normalizeOcrDateTime(label.inlineValue)?.let { return it }
         }
         val labelBox = label.line.box ?: return ""
         val candidates = lines.asSequence()
@@ -87,15 +105,27 @@ private fun extractScheduleOcrFields(result: Text): String {
                 box.left >= labelBox.right &&
                     abs(box.centerY() - labelBox.centerY()) <= max(labelBox.height(), box.height())
             }
+            .sortedBy { it.box?.left ?: Int.MAX_VALUE }
             .toList()
-        val peer = if (label.field == "日程时间") {
-            candidates.firstNotNullOfOrNull { candidate ->
-                ocrDateTimePattern.find(candidate.text)?.value?.let { candidate to it }
-            }?.second
-        } else {
-            candidates.minByOrNull { candidate -> candidate.box?.left ?: Int.MAX_VALUE }?.text?.trim()
+
+        if (label.field == "日程时间") {
+            // OCR may return the date and clock time as separate neighboring text boxes.
+            for (start in candidates.indices) {
+                val dateCandidate = candidates[start]
+                if (datePattern.find(dateCandidate.text) == null) continue
+                val neighboringText = candidates.drop(start)
+                    .takeWhile { candidate ->
+                        val box = candidate.box
+                        box != null && dateCandidate.box != null &&
+                            box.left - dateCandidate.box.right <= max(dateCandidate.box.height() * 8, 160)
+                    }
+                    .joinToString(" ") { it.text }
+                normalizeOcrDateTime(neighboringText)?.let { return it }
+                normalizeOcrDateTime(dateCandidate.text)?.let { return it }
+            }
+            return ""
         }
-        return peer.orEmpty().trim()
+        return candidates.firstOrNull()?.text?.trim().orEmpty()
     }
 
     val extracted = linkedMapOf<String, String>()
