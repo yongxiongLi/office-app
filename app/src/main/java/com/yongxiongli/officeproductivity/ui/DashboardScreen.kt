@@ -5,6 +5,7 @@ import android.app.TimePickerDialog
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,8 +15,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -272,18 +275,24 @@ private fun ReportsScreen(tasks: List<TaskEntity>, monthly: Boolean, onMonthlyCh
         if (monthly) Button(onClick = { onMonthlyChange(true) }) { Text("月报") } else OutlinedButton(onClick = { onMonthlyChange(true) }) { Text("月报") }
     }
     Text(if (monthly) "本月完成 ${completed.size} 项" else "本周完成 ${completed.size} 项", style = MaterialTheme.typography.titleLarge)
+    val tableScroll = rememberScrollState()
     LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (completed.isEmpty()) item { Text("该时间段还没有已完成日程。") }
-        else items(completed, key = { "completed-${it.id}" }) { task ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (task.priority == "URGENT") UrgentBadge(Modifier.padding(end = 6.dp))
-                        Text(task.title, style = MaterialTheme.typography.titleMedium)
-                    }
-                    if (task.content.isNotBlank()) Text(task.content)
-                    task.completedAtMillis?.let { Text("完成时间：${formatDateTime(it)}", style = MaterialTheme.typography.bodySmall) }
-                }
+        item {
+            Row(Modifier.horizontalScroll(tableScroll)) {
+                ReportTableCell("日程标题", Modifier.width(150.dp), header = true)
+                ReportTableCell("日程内容", Modifier.width(260.dp), header = true)
+                ReportTableCell("负责人", Modifier.width(120.dp), header = true)
+                ReportTableCell("完成时间", Modifier.width(170.dp), header = true)
+            }
+        }
+        if (completed.isEmpty()) {
+            item { Text("该时间段还没有已完成日程。") }
+        } else items(completed, key = { "completed-${it.id}" }) { task ->
+            Row(Modifier.horizontalScroll(tableScroll)) {
+                ReportTableCell(task.title, Modifier.width(150.dp))
+                ReportTableCell(task.content.ifBlank { "—" }, Modifier.width(260.dp))
+                ReportTableCell(task.assignee.ifBlank { "—" }, Modifier.width(120.dp))
+                ReportTableCell(task.completedAtMillis?.let { formatDateTime(it) } ?: "—", Modifier.width(170.dp))
             }
         }
         item { Text("未完成日程（${unfinished.size}）", style = MaterialTheme.typography.titleLarge) }
@@ -301,6 +310,22 @@ private fun ReportsScreen(tasks: List<TaskEntity>, monthly: Boolean, onMonthlyCh
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ReportTableCell(value: String, modifier: Modifier = Modifier, header: Boolean = false) {
+    Box(
+        modifier = modifier
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        contentAlignment = if (header) Alignment.Center else Alignment.CenterStart,
+    ) {
+        Text(
+            value,
+            style = if (header) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall,
+            fontWeight = if (header) FontWeight.Bold else FontWeight.Normal,
+        )
     }
 }
 
@@ -385,7 +410,7 @@ private fun extractTaskDraft(rawText: String): ExtractedTaskDraft {
     if (lines.isEmpty()) return ExtractedTaskDraft()
 
     val titleLabels = setOf("标题", "日程标题", "图片大标题", "大标题", "任务", "title")
-    val contentLabels = setOf("内容", "日程内容", "描述", "详情", "content", "description")
+    val contentLabels = setOf("内���", "日程内容", "描述", "详情", "content", "description")
     val assigneeLabels = setOf("负责人", "执行人", "经办人", "assignee", "owner")
     val dueLabels = setOf("日程时间", "参观时间", "截止时间", "截止日期", "到期时间", "时间", "due", "deadline")
     val reminderLabels = setOf("提醒时间", "提醒", "reminder")
