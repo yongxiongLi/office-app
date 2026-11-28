@@ -67,9 +67,7 @@ fun DashboardScreen(viewModel: TaskViewModel, onReminderPermissionNeeded: () -> 
     var editingMeeting by remember { mutableStateOf<MeetingEntity?>(null) }
 
     Scaffold(
-        floatingActionButton = {
-            if (page == AppPage.MEETINGS) Button(onClick = { editingMeeting = null; showMeetingDialog = true }) { Text("新建会议纪要 +") }
-        },
+        floatingActionButton = {},
     ) { padding ->
         Column(
             modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp, vertical = 16.dp),
@@ -93,6 +91,7 @@ fun DashboardScreen(viewModel: TaskViewModel, onReminderPermissionNeeded: () -> 
                 )
                 AppPage.MEETINGS -> MeetingsScreen(
                     meetings = meetings,
+                    onNew = { editingMeeting = null; showMeetingDialog = true },
                     onEdit = { editingMeeting = it; showMeetingDialog = true },
                     onDelete = { viewModel.deleteMeeting(it) },
                 )
@@ -234,8 +233,11 @@ private fun TaskCard(task: TaskEntity, onComplete: (Boolean) -> Unit, onEdit: ()
 }
 
 @Composable
-private fun MeetingsScreen(meetings: List<MeetingEntity>, onEdit: (MeetingEntity) -> Unit, onDelete: (Long) -> Unit) {
-    Text("会议纪要", style = MaterialTheme.typography.headlineMedium)
+private fun MeetingsScreen(meetings: List<MeetingEntity>, onNew: () -> Unit, onEdit: (MeetingEntity) -> Unit, onDelete: (Long) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("会议纪要", modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+        Button(onClick = onNew) { Text("新建会议纪要 +") }
+    }
     Text("记录讨论内容，并把行动项关联到日程。")
     if (meetings.isEmpty()) Text("还没有会议纪要。点击“新建会议纪要 +”开始添加。")
     else LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
