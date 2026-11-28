@@ -56,6 +56,7 @@ import java.util.Date
 private enum class AppPage { HOME, TASKS, MEETINGS, REPORTS }
 private enum class TaskFilter(val label: String) { TODAY("今天"), UPCOMING("即将到期"), COMPLETED("已完成"), ALL("全部任务") }
 private val urgentRed = Color(0xFFD32F2F)
+private val reportTitleYellow = Color(0xFFFFC107)
 
 @Composable
 fun DashboardScreen(viewModel: TaskViewModel, onReminderPermissionNeeded: () -> Unit) {
@@ -277,44 +278,50 @@ private fun ReportsScreen(tasks: List<TaskEntity>, monthly: Boolean, onMonthlyCh
     Text(if (monthly) "本月完成 ${completed.size} 项" else "本周完成 ${completed.size} 项", style = MaterialTheme.typography.titleLarge)
     val tableScroll = rememberScrollState()
     LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item {
-            Row(Modifier.horizontalScroll(tableScroll)) {
-                ReportTableCell("日程标题", Modifier.width(150.dp), header = true)
-                ReportTableCell("日程内容", Modifier.width(260.dp), header = true)
-                ReportTableCell("负责人", Modifier.width(120.dp), header = true)
-                ReportTableCell("完成时间", Modifier.width(170.dp), header = true)
-            }
+        item { Text("已完成日程", style = MaterialTheme.typography.titleMedium) }
+        item { ReportTableHeader(tableScroll) }
+        if (completed.isEmpty()) item { Text("该时间段还没有已完成日程。") }
+        else items(completed, key = { "completed-${it.id}" }) { task ->
+            ReportTaskRow(task, tableScroll, completed = true)
         }
-        if (completed.isEmpty()) {
-            item { Text("该时间段还没有已完成日程。") }
-        } else items(completed, key = { "completed-${it.id}" }) { task ->
-            Row(Modifier.horizontalScroll(tableScroll)) {
-                ReportTableCell(task.title, Modifier.width(150.dp))
-                ReportTableCell(task.content.ifBlank { "—" }, Modifier.width(260.dp))
-                ReportTableCell(task.assignee.ifBlank { "—" }, Modifier.width(120.dp))
-                ReportTableCell(task.completedAtMillis?.let { formatDateTime(it) } ?: "—", Modifier.width(170.dp))
-            }
-        }
+
         item { Text("未完成日程（${unfinished.size}）", style = MaterialTheme.typography.titleLarge) }
-        if (unfinished.isEmpty()) item { Text("当前没有未完成日程。") }
-        else items(unfinished, key = { "unfinished-${it.id}" }) { task ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (task.priority == "URGENT") UrgentBadge(Modifier.padding(end = 6.dp))
-                        Text(task.title, style = MaterialTheme.typography.titleMedium)
-                    }
-                    if (task.content.isNotBlank()) Text("日程内容：${task.content}", style = MaterialTheme.typography.bodySmall)
-                    task.assignee.takeIf { it.isNotBlank() }?.let { Text("负责人：$it", style = MaterialTheme.typography.bodySmall) }
-                    task.dueAtMillis?.let { Text("日程时间：${formatDateTime(it)}", style = MaterialTheme.typography.bodySmall) }
-                }
+        if (unfinished.isEmpty()) {
+            item { Text("当前没有未完成日程。") }
+        } else {
+            item { ReportTableHeader(tableScroll) }
+            items(unfinished, key = { "unfinished-${it.id}" }) { task ->
+                ReportTaskRow(task, tableScroll, completed = false)
             }
         }
     }
 }
 
 @Composable
-private fun ReportTableCell(value: String, modifier: Modifier = Modifier, header: Boolean = false) {
+private fun ReportTableHeader(scrollState: androidx.compose.foundation.ScrollState) {
+    Row(Modifier.horizontalScroll(scrollState)) {
+        ReportTableCell("日程标题", Modifier.width(150.dp), header = true)
+        ReportTableCell("日程内容", Modifier.width(260.dp), header = true)
+        ReportTableCell("负责人", Modifier.width(120.dp), header = true)
+        ReportTableCell("完成时间", Modifier.width(170.dp), header = true)
+    }
+}
+
+@Composable
+private fun ReportTaskRow(task: TaskEntity, scrollState: androidx.compose.foundation.ScrollState, completed: Boolean) {
+    Row(Modifier.horizontalScroll(scrollState)) {
+        ReportTableCell(task.title, Modifier.width(150.dp), title = true)
+        ReportTableCell(task.content.ifBlank { "—" }, Modifier.width(260.dp))
+        ReportTableCell(task.assignee.ifBlank { "—" }, Modifier.width(120.dp))
+        ReportTableCell(
+            if (completed) task.completedAtMillis?.let { formatDateTime(it) } ?: "—" else "—",
+            Modifier.width(170.dp),
+        )
+    }
+}
+
+@Composable
+private fun ReportTableCell(value: String, modifier: Modifier = Modifier, header: Boolean = false, title: Boolean = false) {
     Box(
         modifier = modifier
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -324,7 +331,8 @@ private fun ReportTableCell(value: String, modifier: Modifier = Modifier, header
         Text(
             value,
             style = if (header) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall,
-            fontWeight = if (header) FontWeight.Bold else FontWeight.Normal,
+            fontWeight = if (header || title) FontWeight.Bold else FontWeight.Normal,
+            color = if (title) reportTitleYellow else MaterialTheme.colorScheme.onSurface,
         )
     }
 }
@@ -410,7 +418,7 @@ private fun extractTaskDraft(rawText: String): ExtractedTaskDraft {
     if (lines.isEmpty()) return ExtractedTaskDraft()
 
     val titleLabels = setOf("标题", "日程标题", "图片大标题", "大标题", "任务", "title")
-    val contentLabels = setOf("内���", "日程内容", "描述", "详情", "content", "description")
+    val contentLabels = setOf("内容", "日程内容", "描述", "详情", "content", "description")
     val assigneeLabels = setOf("负责人", "执行人", "经办人", "assignee", "owner")
     val dueLabels = setOf("日程时间", "参观时间", "截止时间", "截止日期", "到期时间", "时间", "due", "deadline")
     val reminderLabels = setOf("提醒时间", "提醒", "reminder")
