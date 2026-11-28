@@ -3,6 +3,7 @@ package com.yongxiongli.officeproductivity.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Rect
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,8 +22,82 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+import kotlin.math.abs
+import kotlin.math.max
+
+private data class OcrLine(val text: String, val box: Rect?)
+private data class LabeledOcrLine(val line: OcrLine, val field: String, val inlineValue: String)
+
+private val scheduleFieldAliases = linkedMapOf(
+    "负责人" to listOf("经办人", "负责人", "执行人"),
+    "日程内容" to listOf("参观事由", "日程内容", "内容"),
+    "日程时间" to listOf("参观时间", "日程时间", "时间"),
+)
+
+private fun extractScheduleOcrFields(result: Text): String {
+    val lines = result.textBlocks.flatMap { block -> block.lines }
+        .filter { it.text.isNotBlank() }
+        .map { OcrLine(it.text.trim(), it.boundingBox) }
+    if (lines.isEmpty()) return ""
+
+    fun labeled(line: OcrLine): LabeledOcrLine? {
+        val compact = line.text.replace(Regex("\\s+"), "")
+        for ((target, aliases) in scheduleFieldAliases) {
+            for (alias in aliases) {
+                if (compact.startsWith(alias)) {
+                    val original = line.text.replace(Regex("\\s+"), "")
+                    val value = original.removePrefix(alias).trimStart(':', '：', '、', '-', '—')
+                    return LabeledOcrLine(line, target, value.trim())
+                }
+            }
+        }
+        return null
+    }
+
+    val labeledLines = lines.mapNotNull(::labeled)
+    val urgentFound = lines.any { Regex("加急|紧急|urgent", RegexOption.IGNORE_CASE).containsMatchIn(it.text) }
+
+    // Pick the first visually prominent non-field line from the top of the image.
+    val titleCandidates = lines.filter { line ->
+        labeled(line) == null &&
+            !Regex("加急|紧急|urgent|\\d{4}[-/.年]\\s*\\d{1,2}", RegexOption.IGNORE_CASE).containsMatchIn(line.text)
+    }
+    val heights = titleCandidates.mapNotNull { it.box?.height()?.takeIf { height -> height > 0 } }.sorted()
+    val typicalHeight = heights.getOrNull(heights.size / 2) ?: 0
+    val prominent = titleCandidates.filter { line ->
+        val height = line.box?.height() ?: 0
+        typicalHeight == 0 || height >= typicalHeight * 1.2
+    }
+    val titleLine = (prominent.ifEmpty { titleCandidates })
+        .minByOrNull { it.box?.top ?: Int.MAX_VALUE }
+        ?: titleCandidates.maxByOrNull { it.box?.height() ?: 0 }
+
+    fun rightColumnValue(label: LabeledOcrLine): String {
+        if (label.inlineValue.isNotBlank()) return label.inlineValue
+        val labelBox = label.line.box ?: return ""
+        val peer = lines.asSequence()
+            .filter { candidate -> candidate !== label.line && labeled(candidate) == null }
+            .filter { candidate ->
+                val box = candidate.box ?: return@filter false
+                box.left >= labelBox.right &&
+                    abs((box.centerY() - labelBox.centerY())) <= max(labelBox.height(), box.height())
+            }
+            .minByOrNull { candidate -> candidate.box?.left ?: Int.MAX_VALUE }
+        return peer?.text.orEmpty().trim()
+    }
+
+    val extracted = linkedMapOf<String, String>()
+    titleLine?.text?.trim()?.takeIf { it.isNotBlank() }?.let { extracted["日程标题"] = it }
+    labeledLines.forEach { field ->
+        val value = rightColumnValue(field)
+        if (value.isNotBlank()) extracted[field.field] = value
+    }
+    if (urgentFound) extracted["加急"] = "是"
+    return extracted.entries.joinToString("\n") { (label, value) -> "$label：$value" }
+}
 
 @Composable
 internal fun TaskImageOcrInput(onTextRecognized: (String) -> Unit) {
@@ -47,49 +122,9 @@ internal fun TaskImageOcrInput(onTextRecognized: (String) -> Unit) {
                         if (result.text.isBlank()) {
                             message = "没有识别到文字，请尝试更清晰的图片。"
                         } else {
-                            val ocrLines = result.textBlocks.flatMap { it.lines }
-                                .filter { it.text.isNotBlank() }
-                            val fieldPattern = Regex("^\\s*(经办人|负责人|执行人|参观事由|日程内容|内容|参观时间|日程时间|时间)\\s*[:：]?\\s*(.*)$")
-                            val fieldNames = setOf("经办人", "负责人", "执行人", "参观事由", "日程内容", "内容", "参观时间", "日程时间", "时间")
-                            val headline = ocrLines
-                                .filter { line ->
-                                    val text = line.text.trim()
-                                    fieldPattern.find(text) == null &&
-                                        !Regex("加急|紧急|urgent|\\d{4}[-/.年]\\d{1,2}", RegexOption.IGNORE_CASE).containsMatchIn(text)
-                                }
-                                .maxByOrNull { line -> line.boundingBox?.height() ?: 0 }
-
-                            val extracted = linkedMapOf<String, String>()
-                            if (headline != null) extracted["日程标题"] = headline.text.trim()
-                            var index = 0
-                            while (index < ocrLines.size) {
-                                val text = ocrLines[index].text.trim()
-                                val match = fieldPattern.find(text)
-                                if (match != null) {
-                                    val sourceLabel = match.groupValues[1]
-                                    var value = match.groupValues[2].trim().trimStart(':', '：', ' ', '\t')
-                                    if (value.isBlank() && index + 1 < ocrLines.size) {
-                                        val nextText = ocrLines[index + 1].text.trim()
-                                        if (fieldPattern.find(nextText) == null) {
-                                            value = nextText
-                                            index++
-                                        }
-                                    }
-                                    val targetLabel = when (sourceLabel) {
-                                        "经办人", "负责人", "执行人" -> "负责人"
-                                        "参观事由", "日程内容", "内容" -> "日程内容"
-                                        else -> "日程时间"
-                                    }
-                                    if (value.isNotBlank()) extracted[targetLabel] = value
-                                } else if (Regex("加急|紧急|urgent", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
-                                    extracted["加急"] = "是"
-                                }
-                                index++
-                            }
-
-                            val recognizedText = extracted.entries.joinToString("\n") { (label, value) -> "$label：$value" }
+                            val recognizedText = extractScheduleOcrFields(result)
                             if (recognizedText.isBlank()) {
-                                message = "识别到了文字，但没有匹配到日程标题、内容、负责人、时间或加急信息。请检查图片清晰度和字段标签。"
+                                message = "识别到了文字，但没有提取到日程字段。请确认图片清晰，并包含大标题或字段标签。"
                             } else {
                                 onTextRecognized(recognizedText)
                                 message = "图片文字已识别并填入，可检查或修改字段。"
