@@ -66,9 +66,7 @@ fun DashboardScreen(viewModel: TaskViewModel, onReminderPermissionNeeded: () -> 
     var editingTask by remember { mutableStateOf<TaskEntity?>(null) }
     var editingMeeting by remember { mutableStateOf<MeetingEntity?>(null) }
 
-    Scaffold(
-        floatingActionButton = {},
-    ) { padding ->
+    Scaffold(floatingActionButton = {}) { padding ->
         Column(
             modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -262,8 +260,7 @@ private fun MeetingsScreen(meetings: List<MeetingEntity>, onNew: () -> Unit, onE
 @Composable
 private fun ReportsScreen(tasks: List<TaskEntity>, monthly: Boolean, onMonthlyChange: (Boolean) -> Unit) {
     val startCalendar = Calendar.getInstance().apply {
-        if (monthly) set(Calendar.DAY_OF_MONTH, 1)
-        else set(Calendar.DAY_OF_WEEK, firstDayOfWeek)
+        if (monthly) set(Calendar.DAY_OF_MONTH, 1) else set(Calendar.DAY_OF_WEEK, firstDayOfWeek)
         set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
     }
     val start = startCalendar.timeInMillis
@@ -276,37 +273,31 @@ private fun ReportsScreen(tasks: List<TaskEntity>, monthly: Boolean, onMonthlyCh
     }
     Text(if (monthly) "本月完成 ${completed.size} 项" else "本周完成 ${completed.size} 项", style = MaterialTheme.typography.titleLarge)
     LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (completed.isEmpty()) {
-            item { Text("该时间段还没有已完成日程。") }
-        } else {
-            items(completed, key = { "completed-${it.id}" }) { task ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (task.priority == "URGENT") UrgentBadge(Modifier.padding(end = 6.dp))
-                            Text(task.title, style = MaterialTheme.typography.titleMedium)
-                        }
-                        if (task.content.isNotBlank()) Text(task.content)
-                        task.completedAtMillis?.let { Text("完成时间：${formatDateTime(it)}", style = MaterialTheme.typography.bodySmall) }
+        if (completed.isEmpty()) item { Text("该时间段还没有已完成日程。") }
+        else items(completed, key = { "completed-${it.id}" }) { task ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (task.priority == "URGENT") UrgentBadge(Modifier.padding(end = 6.dp))
+                        Text(task.title, style = MaterialTheme.typography.titleMedium)
                     }
+                    if (task.content.isNotBlank()) Text(task.content)
+                    task.completedAtMillis?.let { Text("完成时间：${formatDateTime(it)}", style = MaterialTheme.typography.bodySmall) }
                 }
             }
         }
         item { Text("未完成日程（${unfinished.size}）", style = MaterialTheme.typography.titleLarge) }
-        if (unfinished.isEmpty()) {
-            item { Text("当前没有未完成日程。") }
-        } else {
-            items(unfinished, key = { "unfinished-${it.id}" }) { task ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (task.priority == "URGENT") UrgentBadge(Modifier.padding(end = 6.dp))
-                            Text(task.title, style = MaterialTheme.typography.titleMedium)
-                        }
-                        if (task.content.isNotBlank()) Text("日程内容：${task.content}", style = MaterialTheme.typography.bodySmall)
-                        task.assignee.takeIf { it.isNotBlank() }?.let { Text("负责人：$it", style = MaterialTheme.typography.bodySmall) }
-                        task.dueAtMillis?.let { Text("日程时间：${formatDateTime(it)}", style = MaterialTheme.typography.bodySmall) }
+        if (unfinished.isEmpty()) item { Text("当前没有未完成日程。") }
+        else items(unfinished, key = { "unfinished-${it.id}" }) { task ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (task.priority == "URGENT") UrgentBadge(Modifier.padding(end = 6.dp))
+                        Text(task.title, style = MaterialTheme.typography.titleMedium)
                     }
+                    if (task.content.isNotBlank()) Text("日程内容：${task.content}", style = MaterialTheme.typography.bodySmall)
+                    task.assignee.takeIf { it.isNotBlank() }?.let { Text("负责人：$it", style = MaterialTheme.typography.bodySmall) }
+                    task.dueAtMillis?.let { Text("日程时间：${formatDateTime(it)}", style = MaterialTheme.typography.bodySmall) }
                 }
             }
         }
@@ -323,6 +314,18 @@ private fun TaskDialog(task: TaskEntity? = null, onDismiss: () -> Unit, onSave: 
     var urgent by remember(task) { mutableStateOf(task?.priority == "URGENT") }
     var due by remember(task) { mutableLongStateOf(task?.dueAtMillis ?: 0L) }
     var reminder by remember(task) { mutableLongStateOf(task?.reminderAtMillis ?: 0L) }
+
+    val applyExtractedText: (String) -> Unit = { text ->
+        pasteText = text
+        val draft = extractTaskDraft(text)
+        if (draft.title.isNotBlank()) title = draft.title
+        if (draft.content.isNotBlank()) content = draft.content
+        if (draft.assignee.isNotBlank()) assignee = draft.assignee
+        draft.dueAtMillis?.let { due = it }
+        draft.reminderAtMillis?.let { reminder = it }
+        if (draft.urgent) urgent = true
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (task == null) "新建日程" else "编辑日程") },
@@ -338,19 +341,11 @@ private fun TaskDialog(task: TaskEntity? = null, onDismiss: () -> Unit, onSave: 
                         minLines = 3,
                     )
                 }
+                item { TaskImageOcrInput(onTextRecognized = applyExtractedText) }
                 item {
-                    OutlinedButton(
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            val draft = extractTaskDraft(pasteText)
-                            if (draft.title.isNotBlank()) title = draft.title
-                            if (draft.content.isNotBlank()) content = draft.content
-                            if (draft.assignee.isNotBlank()) assignee = draft.assignee
-                            draft.dueAtMillis?.let { due = it }
-                            draft.reminderAtMillis?.let { reminder = it }
-                            if (draft.urgent) urgent = true
-                        },
-                    ) { Text("识别并填入日程字段") }
+                    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { applyExtractedText(pasteText) }) {
+                        Text("识别并填入日程字段")
+                    }
                 }
                 item { OutlinedTextField(title, { title = it }, label = { Text("日程标题") }, singleLine = true) }
                 item { OutlinedTextField(content, { content = it }, label = { Text("日程内容（可选）") }, minLines = 3) }
