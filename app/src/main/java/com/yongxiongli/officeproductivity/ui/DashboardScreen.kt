@@ -3,7 +3,6 @@ package com.yongxiongli.officeproductivity.ui
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,10 +12,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -169,11 +166,7 @@ private fun TaskScreen(
         Text("日程管理", modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
         Button(onClick = onNew) { Text("新建日程 +") }
     }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         TaskFilter.entries.forEach { item ->
             val selected = item == filter
             Surface(
@@ -208,7 +201,7 @@ private fun TaskScreen(
 
 @Composable
 private fun UrgentBadge(modifier: Modifier = Modifier) {
-    Box(Modifier.size(36.dp).border(BorderStroke(2.dp, urgentRed), CircleShape).then(modifier), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(36.dp).then(modifier).border(BorderStroke(2.dp, urgentRed), RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
         Text("急", color = urgentRed, fontSize = 20.sp, fontWeight = FontWeight.Bold)
     }
 }
@@ -229,7 +222,7 @@ private fun TaskCard(task: TaskEntity, onComplete: (Boolean) -> Unit, onEdit: ()
                 if (task.content.isNotBlank()) Text("日程内容：${task.content}", style = MaterialTheme.typography.bodySmall)
                 task.assignee.takeIf { it.isNotBlank() }?.let { Text("负责人：$it", style = MaterialTheme.typography.bodySmall) }
                 Text("记录时间：${formatDateTime(task.createdAtMillis)}", style = MaterialTheme.typography.bodySmall)
-                task.dueAtMillis?.let { Text("截止时间：${formatDateTime(it)}", style = MaterialTheme.typography.bodySmall) }
+                task.dueAtMillis?.let { Text("日程时间：${formatDateTime(it)}", style = MaterialTheme.typography.bodySmall) }
                 task.reminderAtMillis?.let { Text("提醒时间：${formatDateTime(it)}", style = MaterialTheme.typography.bodySmall) }
                 if (task.isCompleted) task.completedAtMillis?.let { Text("完成时间：${formatDateTime(it)}", style = MaterialTheme.typography.bodySmall) }
             }
@@ -316,8 +309,8 @@ private fun TaskDialog(task: TaskEntity? = null, onDismiss: () -> Unit, onSave: 
                         Switch(checked = urgent, onCheckedChange = { urgent = it })
                     }
                 }
-                item { DateTimeButton(context, due.takeIf { it > 0L }, "设置截止时间") { due = it } }
-                item { if (due > 0L) TextButton(onClick = { due = 0L }) { Text("清除截止时间") } }
+                item { DateTimeButton(context, due.takeIf { it > 0L }, "设置日程时间") { due = it } }
+                item { if (due > 0L) TextButton(onClick = { due = 0L }) { Text("清除日程时间") } }
                 item { DateTimeButton(context, reminder.takeIf { it > 0L }, "设置提醒时间（可选）") { reminder = it } }
                 item { if (reminder > 0L) TextButton(onClick = { reminder = 0L }) { Text("清除提醒时间") } }
             }
@@ -369,8 +362,8 @@ private fun MeetingDialog(
                             Switch(checked = actionUrgent, onCheckedChange = { actionUrgent = it })
                         }
                     }
-                    item { DateTimeButton(context, actionDue.takeIf { it > 0L }, "设置行动项截止时间") { actionDue = it } }
-                    item { if (actionDue > 0L) TextButton(onClick = { actionDue = 0L }) { Text("清除行动项截止时间") } }
+                    item { DateTimeButton(context, actionDue.takeIf { it > 0L }, "设置行动项日程时间") { actionDue = it } }
+                    item { if (actionDue > 0L) TextButton(onClick = { actionDue = 0L }) { Text("清除行动项日程时间") } }
                     item { DateTimeButton(context, actionReminder.takeIf { it > 0L }, "设置行动项提醒时间（可选）") { actionReminder = it } }
                     item { if (actionReminder > 0L) TextButton(onClick = { actionReminder = 0L }) { Text("清除行动项提醒") } }
                 }
