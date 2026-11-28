@@ -7,6 +7,7 @@ import androidx.room.PrimaryKey
 data class TaskEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
+    val content: String = "",
     val dueAtMillis: Long? = null,
     val isCompleted: Boolean = false,
     val createdAtMillis: Long = System.currentTimeMillis(),
