@@ -60,7 +60,7 @@ fun DashboardScreen(viewModel: TaskViewModel, onReminderPermissionNeeded: () -> 
     val meetings by viewModel.meetings.collectAsStateWithLifecycle(initialValue = emptyList())
     var page by remember { mutableStateOf(AppPage.HOME) }
     var filter by remember { mutableStateOf(TaskFilter.ALL) }
-    var weeklyReport by remember { mutableStateOf(false) }
+    var monthlyReport by remember { mutableStateOf(false) }
     var showTaskDialog by remember { mutableStateOf(false) }
     var showMeetingDialog by remember { mutableStateOf(false) }
     var editingTask by remember { mutableStateOf<TaskEntity?>(null) }
@@ -78,7 +78,7 @@ fun DashboardScreen(viewModel: TaskViewModel, onReminderPermissionNeeded: () -> 
                 AppPage.HOME -> HomeScreen(
                     onTasks = { filter = TaskFilter.ALL; page = AppPage.TASKS },
                     onMeetings = { page = AppPage.MEETINGS },
-                    onReports = { weeklyReport = false; page = AppPage.REPORTS },
+                    onReports = { monthlyReport = false; page = AppPage.REPORTS },
                 )
                 AppPage.TASKS -> TaskScreen(
                     tasks = tasks,
@@ -95,7 +95,7 @@ fun DashboardScreen(viewModel: TaskViewModel, onReminderPermissionNeeded: () -> 
                     onEdit = { editingMeeting = it; showMeetingDialog = true },
                     onDelete = { viewModel.deleteMeeting(it) },
                 )
-                AppPage.REPORTS -> ReportsScreen(tasks, weeklyReport) { weeklyReport = it }
+                AppPage.REPORTS -> ReportsScreen(tasks, monthlyReport) { monthlyReport = it }
             }
         }
     }
@@ -137,7 +137,7 @@ private fun HomeScreen(onTasks: () -> Unit, onMeetings: () -> Unit, onReports: (
         Text("请选择要使用的功能", style = MaterialTheme.typography.bodyLarge)
         HomeMenuItem("日程管理", "查看和管理日程、截止时间与提醒", onTasks)
         HomeMenuItem("会议纪要", "记录讨论内容，并把行动项关联到日程", onMeetings)
-        HomeMenuItem("日报 / 周报", "汇总每日或每周已完成的工作", onReports)
+        HomeMenuItem("周报 / 月报", "汇总本周或本月已完成的工作", onReports)
     }
 }
 
@@ -260,19 +260,20 @@ private fun MeetingsScreen(meetings: List<MeetingEntity>, onNew: () -> Unit, onE
 }
 
 @Composable
-private fun ReportsScreen(tasks: List<TaskEntity>, weekly: Boolean, onWeeklyChange: (Boolean) -> Unit) {
+private fun ReportsScreen(tasks: List<TaskEntity>, monthly: Boolean, onMonthlyChange: (Boolean) -> Unit) {
     val startCalendar = Calendar.getInstance().apply {
-        if (weekly) set(Calendar.DAY_OF_WEEK, firstDayOfWeek)
+        if (monthly) set(Calendar.DAY_OF_MONTH, 1)
+        else set(Calendar.DAY_OF_WEEK, firstDayOfWeek)
         set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
     }
     val start = startCalendar.timeInMillis
     val completed = tasks.filter { it.isCompleted && (it.completedAtMillis ?: 0L) >= start }
-    Text("日报 / 周报", style = MaterialTheme.typography.headlineMedium)
+    Text("周报 / 月报", style = MaterialTheme.typography.headlineMedium)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!weekly) Button(onClick = { onWeeklyChange(false) }) { Text("日报") } else OutlinedButton(onClick = { onWeeklyChange(false) }) { Text("日报") }
-        if (weekly) Button(onClick = { onWeeklyChange(true) }) { Text("周报") } else OutlinedButton(onClick = { onWeeklyChange(true) }) { Text("周报") }
+        if (!monthly) Button(onClick = { onMonthlyChange(false) }) { Text("周报") } else OutlinedButton(onClick = { onMonthlyChange(false) }) { Text("周报") }
+        if (monthly) Button(onClick = { onMonthlyChange(true) }) { Text("月报") } else OutlinedButton(onClick = { onMonthlyChange(true) }) { Text("月报") }
     }
-    Text(if (weekly) "本周完成 ${completed.size} 项" else "今日完成 ${completed.size} 项", style = MaterialTheme.typography.titleLarge)
+    Text(if (monthly) "本月完成 ${completed.size} 项" else "本周完成 ${completed.size} 项", style = MaterialTheme.typography.titleLarge)
     if (completed.isEmpty()) Text("该时间段还没有已完成日程。")
     else LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(completed, key = { it.id }) { task ->
