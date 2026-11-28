@@ -36,6 +36,7 @@ private val scheduleFieldAliases = linkedMapOf(
     "日程内容" to listOf("参观事由", "日程内容", "内容"),
     "日程时间" to listOf("参观时间", "日程时间", "时间"),
 )
+private val ocrDateTimePattern = Regex("\\d{4}\\s*[-/.年]\\s*\\d{1,2}\\s*[-/.月]\\s*\\d{1,2}\\s*日?(?:\\s*(?:[Tt]|[ ,，]?)(?:\\d{1,2}\\s*(?:[:：时点])\\s*\\d{1,2}\\s*(?:分)?))?")
 
 private fun extractScheduleOcrFields(result: Text): String {
     val lines = result.textBlocks.flatMap { block -> block.lines }
@@ -48,8 +49,7 @@ private fun extractScheduleOcrFields(result: Text): String {
         for ((target, aliases) in scheduleFieldAliases) {
             for (alias in aliases) {
                 if (compact.startsWith(alias)) {
-                    val original = line.text.replace(Regex("\\s+"), "")
-                    val value = original.removePrefix(alias).trimStart(':', '：', '、', '-', '—')
+                    val value = compact.removePrefix(alias).trimStart(':', '：', '、', '-', '—')
                     return LabeledOcrLine(line, target, value.trim())
                 }
             }
@@ -59,11 +59,10 @@ private fun extractScheduleOcrFields(result: Text): String {
 
     val labeledLines = lines.mapNotNull(::labeled)
     val urgentFound = lines.any { Regex("加急|紧急|urgent", RegexOption.IGNORE_CASE).containsMatchIn(it.text) }
-
-    // Pick the first visually prominent non-field line from the top of the image.
     val titleCandidates = lines.filter { line ->
         labeled(line) == null &&
-            !Regex("加急|紧急|urgent|\\d{4}[-/.年]\\s*\\d{1,2}", RegexOption.IGNORE_CASE).containsMatchIn(line.text)
+            !Regex("加急|紧急|urgent").containsMatchIn(line.text) &&
+            !ocrDateTimePattern.containsMatchIn(line.text)
     }
     val heights = titleCandidates.mapNotNull { it.box?.height()?.takeIf { height -> height > 0 } }.sorted()
     val typicalHeight = heights.getOrNull(heights.size / 2) ?: 0
@@ -76,17 +75,27 @@ private fun extractScheduleOcrFields(result: Text): String {
         ?: titleCandidates.maxByOrNull { it.box?.height() ?: 0 }
 
     fun rightColumnValue(label: LabeledOcrLine): String {
-        if (label.inlineValue.isNotBlank()) return label.inlineValue
+        if (label.inlineValue.isNotBlank()) {
+            if (label.field != "日程时间") return label.inlineValue
+            return ocrDateTimePattern.find(label.inlineValue)?.value.orEmpty()
+        }
         val labelBox = label.line.box ?: return ""
-        val peer = lines.asSequence()
+        val candidates = lines.asSequence()
             .filter { candidate -> candidate !== label.line && labeled(candidate) == null }
             .filter { candidate ->
                 val box = candidate.box ?: return@filter false
                 box.left >= labelBox.right &&
-                    abs((box.centerY() - labelBox.centerY())) <= max(labelBox.height(), box.height())
+                    abs(box.centerY() - labelBox.centerY()) <= max(labelBox.height(), box.height())
             }
-            .minByOrNull { candidate -> candidate.box?.left ?: Int.MAX_VALUE }
-        return peer?.text.orEmpty().trim()
+            .toList()
+        val peer = if (label.field == "日程时间") {
+            candidates.firstNotNullOfOrNull { candidate ->
+                ocrDateTimePattern.find(candidate.text)?.value?.let { candidate to it }
+            }?.second
+        } else {
+            candidates.minByOrNull { candidate -> candidate.box?.left ?: Int.MAX_VALUE }?.text?.trim()
+        }
+        return peer.orEmpty().trim()
     }
 
     val extracted = linkedMapOf<String, String>()
