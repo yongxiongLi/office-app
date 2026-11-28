@@ -350,7 +350,7 @@ private fun MeetingDialog(
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { OutlinedTextField(title, { title = it }, label = { Text("会议标题") }, singleLine = true) }
-                item { OutlinedTextField(notes, { notes = it }, label = { Text("会议纪要") }, minLines = 3) }
+                item { OutlinedTextField(notes, { notes = it }, label = { Text("会议内容") }, minLines = 3) }
                 item { OutlinedTextField(participants, { participants = it }, label = { Text("参与人") }, singleLine = true) }
                 item { DateTimeButton(context, meetingTime, "选择会议时间") { meetingTime = it } }
                 item { DateTimeButton(context, meetingReminder.takeIf { it > 0L }, "设置会议提醒时间（可选）") { meetingReminder = it } }
