@@ -40,6 +40,7 @@ private val scheduleFieldAliases = linkedMapOf(
 private val datePattern = Regex("(\\d{4})\\s*(?:年|[-/.])\\s*(\\d{1,2})\\s*(?:月|[-/.])\\s*(\\d{1,2})\\s*日?")
 private val timePattern = Regex("(?:(上午|下午|中午|晚上|凌晨)\\s*)?(\\d{1,2})\\s*(?:[:：时点])\\s*(\\d{1,2})\\s*(?:分)?")
 private val phonePattern = Regex("(?:13\\d|14\\d|15\\d|16\\d|17\\d|18\\d|19\\d)\\d{8}")
+private val phoneLabelPattern = Regex("^(联系电话|联系电话号码|联系电话号|电话|手机|联系方式)\\s*[:：]?")
 
 private fun normalizeOcrDateTime(text: String): String? {
     val date = datePattern.find(text) ?: return null
@@ -81,7 +82,6 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
 
     val labeledLines = lines.mapNotNull(::labeled)
     val urgentFound = lines.any { Regex("加急|紧急|urgent", RegexOption.IGNORE_CASE).containsMatchIn(it.text) }
-
     val titleCandidates = lines.filter { line ->
         labeled(line) == null &&
             !Regex("加急|紧急|urgent", RegexOption.IGNORE_CASE).containsMatchIn(line.text) &&
@@ -95,33 +95,34 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
     }
     val titleLine = (prominent.ifEmpty { titleCandidates }).minByOrNull { it.box?.top ?: Int.MAX_VALUE }
 
+    fun extractPhone(texts: List<String>): String? {
+        val digits = texts.joinToString("") { it.replace(Regex("[^\\d]"), "") }
+        return Regex("1[3-9]\\d{9}").find(digits)?.value
+            ?: phonePattern.find(texts.joinToString(" ").replace(Regex("\\s+"), ""))?.value
+    }
+
     fun rightColumnValue(label: LabeledOcrLine): String {
         val labelBox = label.line.box
         if (label.field == "负责人" && label.inlineValue.isNotBlank()) {
-            val compactPhone = label.inlineValue.replace(Regex("[^\\d]"), "")
-            val phone = phonePattern.find(compactPhone)?.value
-                ?: Regex("\\d{11}").find(label.inlineValue)?.value
+            val phone = extractPhone(listOf(label.inlineValue))
             val name = label.inlineValue
-                .replace(Regex("(?:联系电话|电话|手机|联系)\\s*[:：]?"), "")
-                .replace(Regex("\\b\\d{11}\b"), "")
-                .replace(Regex("\\d{11}"), "")
+                .replace(phoneLabelPattern, "")
+                .replace(Regex("1[3-9]\\d{9}"), "")
                 .trim()
-            if (name.isNotBlank() && phone != null) return "$name $phone"
-            if (name.isNotBlank()) return name
+            if (name.isNotBlank()) return if (phone != null) "$name $phone" else name
         }
-
         if (label.field == "日程时间" && label.inlineValue.isNotBlank()) {
             normalizeOcrDateTime(label.inlineValue)?.let { return it }
         }
         if (label.field != "日程时间" && label.inlineValue.isNotBlank()) return label.inlineValue
-
         if (labelBox == null) return ""
+
         val rowCandidates = lines.asSequence()
             .filter { candidate -> candidate !== label.line && labeled(candidate) == null }
             .filter { candidate ->
                 val box = candidate.box ?: return@filter false
                 box.left >= labelBox.right &&
-                    abs(box.centerY() - labelBox.centerY()) <= max(labelBox.height(), box.height())
+                    abs(box.centerY() - labelBox.centerY()) <= max(labelBox.height() * 2, box.height() * 2)
             }
             .sortedBy { it.box?.left ?: Int.MAX_VALUE }
             .toList()
@@ -140,24 +141,37 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
         }
 
         if (label.field == "负责人") {
-            val parts = rowCandidates.map { it.text.trim() }.filter { it.isNotBlank() }
-            if (parts.isNotEmpty()) {
-                val phone = parts
-                    .flatMap { part -> Regex("\\d{11}").findAll(part).map { match -> match.value }.toList() }
-                    .firstOrNull()
-                    ?: parts.flatMap { part -> phonePattern.findAll(part).map { match -> match.value }.toList() }.firstOrNull()
-                val names = parts
-                    .map { part ->
-                        part.replace(Regex("(?:联系电话|电话|手机|联系)\\s*[:：]?"), "")
-                            .replace(Regex("\\d{11}"), "")
-                            .replace(Regex("\\s+"), "")
-                            .trim()
-                    }
-                    .filter { it.isNotBlank() }
-                    .joinToString(" ")
-                return if (phone != null && names.isNotBlank()) "$names $phone"
-                else if (phone != null) phone
-                else names
+            // Look up the telephone label's value independently, as OCR can place it in
+            // a separate text box with a slightly different baseline from 经办人.
+            val contactLabel = lines.firstOrNull { phoneLabelPattern.containsMatchIn(it.text) }
+            val phoneLabelBox = contactLabel?.box
+            val phoneValueCandidates = if (phoneLabelBox != null) {
+                lines.filter { candidate ->
+                    candidate !== contactLabel && candidate.box?.let { box ->
+                        box.left >= phoneLabelBox.right &&
+                            abs(box.centerY() - phoneLabelBox.centerY()) <= max(phoneLabelBox.height() * 2, box.height() * 2)
+                    } == true
+                }.sortedBy { it.box?.left ?: Int.MAX_VALUE }
+            } else emptyList()
+            val phone = extractPhone(phoneValueCandidates.map { it.text })
+                ?: extractPhone(rowCandidates.map { it.text })
+
+            val nameParts = rowCandidates
+                .filter { candidate -> candidate !== contactLabel && candidate !== label.line }
+                .map { candidate ->
+                    candidate.text
+                        .replace(phoneLabelPattern, "")
+                        .replace(Regex("1[3-9]\\d{9}"), "")
+                        .replace(Regex("\\s+"), "")
+                        .trim()
+                }
+                .filter { it.isNotBlank() && !it.all(Char::isDigit) }
+            val name = nameParts.firstOrNull().orEmpty()
+            return when {
+                name.isNotBlank() && phone != null -> "$name $phone"
+                name.isNotBlank() -> name
+                phone != null -> phone
+                else -> ""
             }
         }
 
