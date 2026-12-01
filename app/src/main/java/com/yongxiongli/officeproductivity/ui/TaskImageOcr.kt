@@ -147,8 +147,8 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
         val footerTop = if (pageBottom > 0) pageBottom * 0.72f else 0f
         val officeSignature = lines.indices.asSequence()
             .filter { index -> lines[index].box?.top?.let { it >= footerTop } ?: true }
-            .map { compact[index] }
-            .map { it.substringBefore(Regex("\\d{4}年")) }
+            .map { compact[it] }
+            .map { it.replace(Regex("\\d{4}年.*$"), "") }
             .firstOrNull { it.contains("办公室") && !it.contains("办公室意见") }
         if (officeSignature != null) fields["负责人"] = "办公室"
 
