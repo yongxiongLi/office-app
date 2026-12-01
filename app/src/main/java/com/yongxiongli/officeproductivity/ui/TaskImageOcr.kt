@@ -1,8 +1,5 @@
 package com.yongxiongli.officeproductivity.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.graphics.Rect
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -91,8 +88,6 @@ internal fun parseReceptionNoticeFields(ocrText: String): Map<String, String> {
         ?: lines.take(firstMetadata).filter { it.length >= 5 }.maxByOrNull { it.length }
     title?.let { fields["日程标题"] = it }
 
-    // Preserve the flow heading and its trailing item number (e.g. “参观流程1”).
-    // Stop at the next labeled section so a following responsible-person row isn't included.
     val processStart = text.indexOf("参观流程")
     val flowStart = processStart + "参观流程".length
     val endMarkers = listOf("接待要求", "办公室意见", "负责人落款", "负责人", "落款", "签名")
@@ -104,7 +99,6 @@ internal fun parseReceptionNoticeFields(ocrText: String): Map<String, String> {
         if (flow.isNotBlank()) fields["日程内容"] = flow
     }
 
-    // “负责人落款” is a compound label. The value is not restricted to a person's name.
     val handlerLabels = listOf("负责人落款", "经办人", "负责人", "执行人", "落款")
     val handler = handlerLabels.firstNotNullOfOrNull { label ->
         val at = text.indexOf(label)
@@ -254,18 +248,9 @@ internal fun TaskImageOcrInput(onTextRecognized: (String) -> Unit) {
         if (uri != null) recognizeImage(uri)
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(modifier = Modifier.weight(1f), enabled = !processing, onClick = { imagePicker.launch("image/*") }) {
+        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !processing, onClick = { imagePicker.launch("image/*") }) {
             Text("选择图片识别")
         }
-        OutlinedButton(modifier = Modifier.weight(1f), enabled = !processing, onClick = {
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val clip: ClipData? = clipboard.primaryClip
-            val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
-            val uri = item?.uri ?: item?.intent?.data
-            if (uri == null || context.contentResolver.getType(uri)?.startsWith("image/") != true) {
-                message = "剪贴板中没有可识别的图片。请先复制图片，或选择图片。"
-            } else recognizeImage(uri)
-        }) { Text("粘贴图片识别") }
     }
     if (message.isNotBlank()) Text(message)
 }
