@@ -36,11 +36,10 @@ private val scheduleFieldAliases = linkedMapOf(
     "日程内容" to listOf("参观事由", "日程内容", "内容"),
     "日程时间" to listOf("参观时间", "日程时间", "时间"),
 )
-
 private val datePattern = Regex("(\\d{4})\\s*(?:年|[-/.])\\s*(\\d{1,2})\\s*(?:月|[-/.])\\s*(\\d{1,2})\\s*日?")
 private val timePattern = Regex("(?:(上午|下午|中午|晚上|凌晨)\\s*)?(\\d{1,2})\\s*(?:[:：时点])\\s*(\\d{1,2})\\s*(?:分)?")
-private val phonePattern = Regex("(?:13\\d|14\\d|15\\d|16\\d|17\\d|18\\d|19\\d)\\d{8}")
-private val phoneLabelPattern = Regex("^(联系电话|联系电话号码|联系电话号|电话|手机|联系方式)\\s*[:：]?")
+private val phonePattern = Regex("1[3-9]\\d{9}")
+private val phoneLabelPattern = Regex("联系电话(?:号码|号)?|联系电话|电话|手机|联系方式")
 
 private fun normalizeOcrDateTime(text: String): String? {
     val date = datePattern.find(text) ?: return null
@@ -48,7 +47,6 @@ private fun normalizeOcrDateTime(text: String): String? {
     val month = date.groupValues[2].toIntOrNull() ?: return null
     val day = date.groupValues[3].toIntOrNull() ?: return null
     if (month !in 1..12 || day !in 1..31) return null
-
     val time = timePattern.find(text)
     var hour = time?.groupValues?.get(2)?.toIntOrNull() ?: 0
     val minute = time?.groupValues?.get(3)?.toIntOrNull() ?: 0
@@ -62,7 +60,7 @@ private fun normalizeOcrDateTime(text: String): String? {
 }
 
 private fun extractScheduleOcrFields(result: MlKitText): String {
-    val lines = result.textBlocks.flatMap { block -> block.lines }
+    val lines = result.textBlocks.flatMap { it.lines }
         .filter { it.text.isNotBlank() }
         .map { OcrLine(it.text.trim(), it.boundingBox) }
     if (lines.isEmpty()) return ""
@@ -96,20 +94,24 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
     val titleLine = (prominent.ifEmpty { titleCandidates }).minByOrNull { it.box?.top ?: Int.MAX_VALUE }
 
     fun extractPhone(texts: List<String>): String? {
-        val digits = texts.joinToString("") { it.replace(Regex("[^\\d]"), "") }
-        return Regex("1[3-9]\\d{9}").find(digits)?.value
-            ?: phonePattern.find(texts.joinToString(" ").replace(Regex("\\s+"), ""))?.value
+        val digitRuns = texts.map { it.replace(Regex("\\D"), "") }
+        return digitRuns.firstNotNullOfOrNull { digits -> phonePattern.find(digits)?.value }
+            ?: phonePattern.find(texts.joinToString(""))?.value
+    }
+
+    fun cleanPersonName(text: String): String {
+        val beforePhoneLabel = phoneLabelPattern.find(text)?.let { text.substring(0, it.range.first) } ?: text
+        val withoutPhone = beforePhoneLabel.replace(Regex("1[3-9]\\d{9}"), "")
+        return withoutPhone.replace(Regex("[\\s:：,，;；]"), "").trim()
     }
 
     fun rightColumnValue(label: LabeledOcrLine): String {
         val labelBox = label.line.box
         if (label.field == "负责人" && label.inlineValue.isNotBlank()) {
             val phone = extractPhone(listOf(label.inlineValue))
-            val name = label.inlineValue
-                .replace(phoneLabelPattern, "")
-                .replace(Regex("1[3-9]\\d{9}"), "")
-                .trim()
+            val name = cleanPersonName(label.inlineValue)
             if (name.isNotBlank()) return if (phone != null) "$name $phone" else name
+            if (phone != null) return phone
         }
         if (label.field == "日程时间" && label.inlineValue.isNotBlank()) {
             normalizeOcrDateTime(label.inlineValue)?.let { return it }
@@ -141,32 +143,30 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
         }
 
         if (label.field == "负责人") {
-            // Look up the telephone label's value independently, as OCR can place it in
-            // a separate text box with a slightly different baseline from 经办人.
+            // 联系电话 and its value are in a different table cell from 经办人/name.
+            // Resolve each value from the text immediately to the right of its own label.
             val contactLabel = lines.firstOrNull { phoneLabelPattern.containsMatchIn(it.text) }
-            val phoneLabelBox = contactLabel?.box
-            val phoneValueCandidates = if (phoneLabelBox != null) {
+            val contactBox = contactLabel?.box
+            val phoneCandidates = if (contactBox != null) {
                 lines.filter { candidate ->
                     candidate !== contactLabel && candidate.box?.let { box ->
-                        box.left >= phoneLabelBox.right &&
-                            abs(box.centerY() - phoneLabelBox.centerY()) <= max(phoneLabelBox.height() * 2, box.height() * 2)
+                        box.left >= contactBox.right &&
+                            abs(box.centerY() - contactBox.centerY()) <= max(contactBox.height() * 2, box.height() * 2)
                     } == true
                 }.sortedBy { it.box?.left ?: Int.MAX_VALUE }
             } else emptyList()
-            val phone = extractPhone(phoneValueCandidates.map { it.text })
-                ?: extractPhone(rowCandidates.map { it.text })
+            val phone = extractPhone(phoneCandidates.map { it.text })
+                ?: extractPhone(rowCandidates.filter { it !== contactLabel }.map { it.text })
 
-            val nameParts = rowCandidates
-                .filter { candidate -> candidate !== contactLabel && candidate !== label.line }
-                .map { candidate ->
-                    candidate.text
-                        .replace(phoneLabelPattern, "")
-                        .replace(Regex("1[3-9]\\d{9}"), "")
-                        .replace(Regex("\\s+"), "")
-                        .trim()
-                }
-                .filter { it.isNotBlank() && !it.all(Char::isDigit) }
-            val name = nameParts.firstOrNull().orEmpty()
+            val personCandidates = rowCandidates.filter { candidate ->
+                candidate !== contactLabel &&
+                    candidate.box?.let { box -> contactBox == null || box.right <= contactBox.left } != false
+            }
+            val name = personCandidates.asSequence()
+                .map { cleanPersonName(it.text) }
+                .firstOrNull { it.isNotBlank() && it.any { char -> char.isLetter() } }
+                ?: personCandidates.asSequence().map { cleanPersonName(it.text) }.firstOrNull { it.isNotBlank() }
+                .orEmpty()
             return when {
                 name.isNotBlank() && phone != null -> "$name $phone"
                 name.isNotBlank() -> name
@@ -193,9 +193,7 @@ internal fun TaskImageOcrInput(onTextRecognized: (String) -> Unit) {
     val context = LocalContext.current
     var processing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    val recognizer = remember {
-        TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
-    }
+    val recognizer = remember { TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()) }
     DisposableEffect(recognizer) { onDispose { recognizer.close() } }
 
     val recognizeImage: (Uri) -> Unit = { uri ->
@@ -232,12 +230,10 @@ internal fun TaskImageOcrInput(onTextRecognized: (String) -> Unit) {
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) recognizeImage(uri)
     }
-
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(
-            modifier = Modifier.weight(1f), enabled = !processing,
-            onClick = { imagePicker.launch("image/*") },
-        ) { Text("选择图片识别") }
+        OutlinedButton(modifier = Modifier.weight(1f), enabled = !processing, onClick = { imagePicker.launch("image/*") }) {
+            Text("选择图片识别")
+        }
         OutlinedButton(
             modifier = Modifier.weight(1f), enabled = !processing,
             onClick = {
