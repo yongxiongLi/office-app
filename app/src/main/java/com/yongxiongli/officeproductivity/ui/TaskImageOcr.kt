@@ -49,14 +49,18 @@ private fun normalizeScheduleDateTime(text: String): String? {
     val day = date.groupValues[3].toIntOrNull() ?: return null
     if (month !in 1..12 || day !in 1..31) return null
 
-    val clock = scheduleClockPattern.find(compact.substring(date.range.last + 1)) ?: return null
+    val timeTail = compact.substring(date.range.last + 1)
+    val clock = scheduleClockPattern.find(timeTail) ?: return null
     var hour = clock.groupValues[2].toIntOrNull() ?: return null
     val minute = (clock.groupValues[3].ifBlank { clock.groupValues[4] }).ifBlank { "0" }.toIntOrNull() ?: return null
     if (hour !in 0..23 || minute !in 0..59) return null
-    when (clock.groupValues[1]) {
-        "下午", "晚上" -> if (hour in 1..11) hour += 12
-        "中午" -> if (hour in 1..10) hour += 12
-        "凌晨", "上午" -> if (hour == 12) hour = 0
+
+    // “上午” is sometimes printed before the date (e.g. 上午：2026年11月26日 10时00分).
+    val periodContext = compact.substring(max(0, date.range.first - 8), date.range.last + 1) + timeTail
+    when {
+        Regex("下午|晚上").containsMatchIn(periodContext) -> if (hour in 1..11) hour += 12
+        "中午" in periodContext -> if (hour in 1..10) hour += 12
+        Regex("凌晨|上午").containsMatchIn(periodContext) -> if (hour == 12) hour = 0
     }
 
     return runCatching {
@@ -71,6 +75,7 @@ private fun normalizeScheduleDateTime(text: String): String? {
             set(Calendar.MILLISECOND, 0)
         }
         calendar.timeInMillis
+        // The task schema stores one timestamp; use the visit-range start time.
         "%04d-%02d-%02d %02d:%02d".format(year, month, day, hour, minute)
     }.getOrNull()
 }
@@ -84,12 +89,12 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
 
     val compact = lines.map { normalizeOcrText(it.text) }
     val pageBottom = lines.mapNotNull { it.box?.bottom }.maxOrNull() ?: 0
-    val topLimit = if (pageBottom > 0) pageBottom * 0.35f else Float.MAX_VALUE
+    val titleTopLimit = if (pageBottom > 0) pageBottom * 0.4f else Float.MAX_VALUE
 
     fun labelIndex(aliases: List<String>): Pair<Int, String>? =
         lines.indices.asSequence().mapNotNull { index ->
-            val found = aliases.sortedByDescending { it.length }.firstOrNull { compact[index].contains(it) }
-            found?.let { index to it }
+            val alias = aliases.sortedByDescending { it.length }.firstOrNull { compact[index].contains(it) }
+            alias?.let { index to it }
         }.firstOrNull()
 
     fun inlineValue(index: Int, alias: String): String {
@@ -117,8 +122,7 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
 
     fun valueFor(aliases: List<String>): String {
         val (index, alias) = labelIndex(aliases) ?: return ""
-        val inline = inlineValue(index, alias)
-        if (inline.isNotBlank()) return inline
+        inlineValue(index, alias).takeIf { it.isNotBlank() }?.let { return it }
         sameRowRight(index).firstOrNull { it.isNotBlank() }?.let { return it }
         val nextLabelIndex = (index + 1 until lines.size).firstOrNull { i ->
             scheduleLabels.any { compact[i].contains(it) }
@@ -129,16 +133,15 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
             .orEmpty()
     }
 
-    // Pick the actual document heading in the upper page area, rather than a logo or a large table cell.
-    val titleCandidates = lines.indices
-        .filter { index ->
-            val text = compact[index]
-            val top = lines[index].box?.top ?: Int.MAX_VALUE
-            top <= topLimit && text.isNotBlank() &&
-                scheduleDatePattern.find(text) == null &&
-                scheduleLabels.none { text.startsWith(it) } &&
-                !Regex("^[0-9０-９]+[、.．:]?").containsMatchIn(text)
-        }
+    // Prefer the form heading (often “……申请表”), not the logo or the first table row.
+    val titleCandidates = lines.indices.filter { index ->
+        val text = compact[index]
+        val top = lines[index].box?.top ?: Int.MAX_VALUE
+        top <= titleTopLimit && text.isNotBlank() &&
+            scheduleDatePattern.find(text) == null &&
+            scheduleLabels.none { text.startsWith(it) } &&
+            !Regex("^[0-9０-９]+[、.．:]?").containsMatchIn(text)
+    }
     val titleLine = titleCandidates
         .map { lines[it] }
         .filter { Regex("申请表|登记表|申请单|安排|通知|方案|日程").containsMatchIn(normalizeOcrText(it.text)) }
@@ -146,6 +149,8 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
         ?: titleCandidates.map { lines[it] }.maxByOrNull { it.box?.height() ?: 0 }
         ?: lines.firstOrNull()
 
+    // Read the date/time specifically from the visit-time row. A separate application date
+    // elsewhere in the form must not be mistaken for the scheduled visit date.
     val timeLabel = labelIndex(listOf("参观时间", "日程时间"))
     val scheduleTime = timeLabel?.let { (index, alias) ->
         val rowText = (listOf(lines[index].text, inlineValue(index, alias)) + sameRowRight(index)).joinToString("")
@@ -158,11 +163,11 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
             }
     } ?: normalizeScheduleDateTime(lines.joinToString("") { it.text })
 
-    // For this table template, content is specifically the value beside “参观事由”.
+    // Only the value to the right of “参观事由” is the requested schedule content.
     val reason = valueFor(listOf("参观事由"))
     val handler = valueFor(listOf("经办人", "负责人", "执行人", "落款"))
-    val phoneRaw = valueFor(listOf("联系电话"))
-    val phone = Regex("\\d{7,15}").find(phoneRaw.filter { it.isDigit() })?.value.orEmpty()
+    val phoneCell = valueFor(listOf("联系电话"))
+    val phone = Regex("\\d{7,15}").find(phoneCell.filter { it.isDigit() })?.value.orEmpty()
 
     val extracted = linkedMapOf<String, String>()
     titleLine?.text?.trim()?.takeIf { it.isNotBlank() }?.let { extracted["日程标题"] = it }
