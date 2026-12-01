@@ -36,8 +36,8 @@ class MainActivity : ComponentActivity() {
             OfficeProductivityTheme {
                 Box(Modifier.fillMaxSize()) {
                     DashboardScreen(viewModel, ::requestNotificationPermissionIfNeeded)
-                    // Move the search control down one row, alongside the home subtitle.
-                    Box(Modifier.align(Alignment.TopEnd).padding(top = 84.dp, end = 18.dp)) {
+                    // Nudge the search control slightly upward while keeping it on the subtitle row.
+                    Box(Modifier.align(Alignment.TopEnd).padding(top = 76.dp, end = 18.dp)) {
                         ScheduleSearchAction(viewModel)
                     }
                 }
