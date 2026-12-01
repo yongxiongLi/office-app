@@ -10,8 +10,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -38,8 +36,8 @@ class MainActivity : ComponentActivity() {
             OfficeProductivityTheme {
                 Box(Modifier.fillMaxSize()) {
                     DashboardScreen(viewModel, ::requestNotificationPermissionIfNeeded)
-                    // DashboardScreen applies 16dp top padding before the home title.
-                    Box(Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 18.dp)) {
+                    // Place it on the same row as the "Flow办公" headline.
+                    Box(Modifier.align(Alignment.TopEnd).padding(top = 20.dp, end = 18.dp)) {
                         ScheduleSearchAction(viewModel)
                     }
                 }
