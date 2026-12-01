@@ -57,7 +57,7 @@ import java.util.Calendar
 import java.util.Date
 
 private enum class AppPage { HOME, TASKS, MEETINGS, REPORTS }
-private enum class TaskFilter(val label: String) { TODAY("今天"), UPCOMING("即将到期"), COMPLETED("已完成"), ALL("全部任务") }
+private enum class TaskFilter(val label: String) { TODAY("待办"), UPCOMING("即将到期"), COMPLETED("已完成"), ALL("全部任务") }
 private val urgentRed = Color(0xFFD32F2F)
 private val reportTitleYellow = Color(0xFFFFC107)
 
@@ -189,7 +189,8 @@ private fun TaskScreen(
     val soon = now + 7L * 24 * 60 * 60 * 1000
     val visible = tasks.filter { task ->
         when (filter) {
-            TaskFilter.TODAY -> !task.isCompleted && task.dueAtMillis?.let { isSameDay(it, now) } == true
+            // “待办” means every unfinished task, regardless of its due date.
+            TaskFilter.TODAY -> !task.isCompleted
             TaskFilter.UPCOMING -> !task.isCompleted && task.dueAtMillis?.let { it >= now && it <= soon } == true
             TaskFilter.COMPLETED -> task.isCompleted
             TaskFilter.ALL -> true
