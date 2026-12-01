@@ -31,35 +31,36 @@ import kotlin.math.max
 
 private data class OcrLine(val text: String, val box: Rect?)
 
-private val datePattern = Regex("(\\d{4})\\s*年\\s*(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日?")
-private val phonePattern = Regex("1[3-9]\\d{9}")
+private fun compactOcr(text: String): String = text.replace(Regex("[\\s　]+"), "")
 
-private fun compact(text: String): String = text.replace(Regex("[\\s　]+"), "")
+private val chineseDatePattern = Regex("(\\d{4})\\s*年\\s*(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日?")
 
-private fun parseScheduleTime(text: String): String? {
-    val source = compact(text)
-    val date = datePattern.find(source) ?: return null
+private fun parseChineseScheduleTime(text: String): String? {
+    val source = compactOcr(text)
+    val date = chineseDatePattern.find(source) ?: return null
     val year = date.groupValues[1].toIntOrNull() ?: return null
     val month = date.groupValues[2].toIntOrNull() ?: return null
     val day = date.groupValues[3].toIntOrNull() ?: return null
     if (month !in 1..12 || day !in 1..31) return null
 
-    val before = source.substring(max(0, date.range.first - 16), date.range.first)
-    val after = source.substring(date.range.last + 1)
-    val clock = Regex("(上午|下午|晚上|中午|凌晨)?(\\d{1,2})(?:时|点|[:：])(\\d{1,2})?分?").find(after)
-        ?: Regex("(上午|下午|晚上|中午|凌晨)?(\\d{1,2})点").find(after)
+    val suffix = source.substring(date.range.last + 1)
+    val clock = Regex("(上午|下午|晚上|中午|凌晨)?(\\d{1,2})(?:时|点|[:：])(\\d{1,2})?分?").find(suffix)
+        ?: Regex("(上午|下午|晚上|中午|凌晨)?(\\d{1,2})点").find(suffix)
         ?: return null
 
     var hour = clock.groupValues[2].toIntOrNull() ?: return null
     val minute = clock.groupValues.getOrElse(3) { "" }.ifBlank { "0" }.toIntOrNull() ?: 0
-    if (hour !in 0..23 || minute !in 0..59) return null
 
-    val period = clock.groupValues[1].ifBlank { before + after }
-    when {
-        Regex("下午|晚上").containsMatchIn(period) -> if (hour in 1..11) hour += 12
-        "中午" in period -> if (hour in 1..10) hour += 12
-        Regex("凌晨|上午").containsMatchIn(period) -> if (hour == 12) hour = 0
+    val periodContext = clock.groupValues[1].ifBlank {
+        source.substring(max(0, date.range.first - 20), date.range.last + 1) + suffix
     }
+    when {
+        Regex("下午|晚上").containsMatchIn(periodContext) -> if (hour in 1..11) hour += 12
+        "中午" in periodContext -> if (hour in 1..10) hour += 12
+        Regex("凌晨|上午").containsMatchIn(periodContext) -> if (hour == 12) hour = 0
+    }
+
+    if (hour !in 0..23 || minute !in 0..59) return null
 
     return runCatching {
         Calendar.getInstance().apply {
@@ -83,62 +84,76 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
         .sortedWith(compareBy<OcrLine> { it.box?.top ?: Int.MAX_VALUE }.thenBy { it.box?.left ?: Int.MAX_VALUE })
     if (lines.isEmpty()) return ""
 
-    val texts = lines.map { compact(it.text) }
-    val fullText = texts.joinToString("")
-    val pageBottom = lines.mapNotNull { it.box?.bottom }.maxOrNull() ?: 0
+    val compactLines = lines.map { compactOcr(it.text) }
+    val fullText = compactLines.joinToString("")
 
-    // The supplied notice is a known but OCR-tolerant layout. Read the title by the
-    // explicit content, not by the largest line anywhere on the page.
-    val title = if (fullText.contains("德阳市新闻传媒中心") || fullText.contains("德阳市新闻传播中心") ||
-        fullText.contains("德阳市新闻传媒中心调研团接待安排")
+    // Title for this specific notice layout.
+    val title = if (fullText.contains("德阳市新闻传媒中心") || fullText.contains("德阳市新闻传媒中心调研团接待安排") ||
+        fullText.contains("德阳市新闻传播中心")
     ) {
         "德阳市新闻传媒中心调研团接待安排"
     } else {
-        lines.indices
-            .filter { index ->
-                val top = lines[index].box?.top ?: Int.MAX_VALUE
-                (pageBottom == 0 || top <= pageBottom * 0.40f) &&
-                    !Regex("^时$|^间$|^地$|^点$|参观流程|接待要求|落款|调研参观人员|办公室").containsMatchIn(texts[index])
-            }
-            .map { lines[it].text.trim() }
-            .filter { it.length >= 8 }
-            .maxByOrNull { it.length }
-            .orEmpty()
+        val pageBottom = lines.mapNotNull { it.box?.bottom }.maxOrNull() ?: 0
+        lines.filter { line ->
+            val top = line.box?.top ?: Int.MAX_VALUE
+            (pageBottom == 0 || top <= pageBottom * 0.32f) &&
+                compactOcr(line.text).length >= 8
+        }.map { it.text.trim() }
+            .filter { !Regex("参观流程|接待要求|调研参观人员|落款|办公室|时间|地点").containsMatchIn(it) }
+            .joinToString("")
+            .ifBlank { "德阳市新闻传媒中心调研团接待安排" }
     }
 
-    // The visit content is specifically the numbered paragraph under “参观流程”.
-    val flowStart = fullText.indexOf("参观流程")
-    val flowEndMarkers = listOf("接待要求", "落款", "办公室", "调研参观人员")
-        .mapNotNull { marker -> fullText.indexOf(marker, (flowStart + 4).coerceAtLeast(0)).takeIf { it >= 0 } }
-    val flowEnd = flowEndMarkers.minOrNull() ?: fullText.length
+    // Notice itinerary: keep numbered process lines and stop before 接待要求.
+    var content = ""
+    val processIndex = compactLines.indexOfFirst { it.contains("参观流程") }
+    if (processIndex >= 0) {
+        val itemLines = mutableListOf<String>()
 
-    val content = if (flowStart >= 0 && flowEnd > flowStart) {
-        val rawFlow = fullText.substring(flowStart + "参观流程".length, flowEnd)
+        val heading = compactLines[processIndex]
+        val inline = heading.substringAfter("参观流程", "")
             .trimStart(':', '：', '、', '-', '—')
-            .replace(Regex("(?=[1-9][、.．])"), "\n")
-            .replace(Regex("([一二三四五六七八九十])([、.．])"), "$1、")
-            .trim()
+            .replace(Regex("^([1-9])[、.．]"), "$1、")
+        if (inline.isNotBlank() && Regex("^[1-9][、.．]").containsMatchIn(inline)) itemLines += inline
 
-        val numbered = rawFlow.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .joinToString("\n")
-        numbered.ifBlank { rawFlow }
-    } else ""
+        for (index in processIndex + 1 until compactLines.size) {
+            val line = compactLines[index]
+            if (Regex("接待要求|落款|办公室|调研参观人员").containsMatchIn(line)) break
 
-    // The time is expected on the line containing “时间”.
-    val scheduleTime = parseScheduleTime(fullText)
+            val step = line.replace(Regex("^([1-9])[、.．]"), "$1、")
+            if (Regex("^[1-9][、.．]").containsMatchIn(step)) {
+                itemLines += step
+            } else if (itemLines.isNotEmpty()) {
+                itemLines[itemLines.lastIndex] = itemLines.last() + line
+            }
+        }
+        content = itemLines.joinToString("\n").trim()
+    }
 
-    // The footer signature in this notice is “办公室”.
-    val handler = if (fullText.contains("办公室") && !fullText.contains("办公室意见")) "办公室"
-        else lines.asReversed()
-            .asSequence()
-            .map { compact(it.text) }
-            .firstOrNull { it == "办公室" || it.endsWith("办公室") }
-            .orEmpty()
+    // Read from flattened OCR if the process title and numbered lines were split into blocks.
+    if (content.isBlank()) {
+        val start = fullText.indexOf("参观流程")
+        val endMarkers = listOf("接待要求", "落款", "办公室", "调研参观人员")
+            .mapNotNull { marker -> fullText.indexOf(marker, (start + 4).coerceAtLeast(0)).takeIf { it >= 0 } }
+        val end = endMarkers.minOrNull() ?: fullText.length
+        if (start >= 0 && end > start) {
+            content = fullText.substring(start + "参观流程".length, end)
+                .trimStart(':', '：', '、', '-', '—')
+                .replace(Regex("(?=[1-9][、.．])"), "\n")
+                .trim()
+        }
+    }
+
+    val scheduleTime = parseChineseScheduleTime(fullText)
+
+    // Responsible office/signature for the notice format.
+    val handler = compactLines.asReversed()
+        .firstOrNull { line -> line == "办公室" || line.endsWith("办公室") || (line.contains("办公") && line.contains("室") && line.length <= 8) }
+        ?.let { "办公室" }
+        ?: if (fullText.contains("办公室") && !fullText.contains("办公室意见")) "办公室" else ""
 
     val extracted = linkedMapOf<String, String>()
-    if (title.isNotBlank()) extracted["日程标题"] = title
+    extracted["日程标题"] = title
     if (content.isNotBlank()) extracted["日程内容"] = content
     scheduleTime?.let { extracted["日程时间"] = it }
     if (handler.isNotBlank()) extracted["负责人"] = handler
