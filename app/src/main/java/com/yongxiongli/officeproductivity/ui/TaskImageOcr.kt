@@ -37,9 +37,9 @@ private val scheduleFieldAliases = linkedMapOf(
     "日程时间" to listOf("参观时间", "日程时间", "时间"),
 )
 
-// Support 2026年11月25日 10:30 and 2026-11-25 10:30 formats.
 private val datePattern = Regex("(\\d{4})\\s*(?:年|[-/.])\\s*(\\d{1,2})\\s*(?:月|[-/.])\\s*(\\d{1,2})\\s*日?")
 private val timePattern = Regex("(?:(上午|下午|中午|晚上|凌晨)\\s*)?(\\d{1,2})\\s*(?:[:：时点])\\s*(\\d{1,2})\\s*(?:分)?")
+private val phonePattern = Regex("(?:13\\d|14\\d|15\\d|16\\d|17\\d|18\\d|19\\d)\\d{8}")
 
 private fun normalizeOcrDateTime(text: String): String? {
     val date = datePattern.find(text) ?: return null
@@ -82,7 +82,6 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
     val labeledLines = lines.mapNotNull(::labeled)
     val urgentFound = lines.any { Regex("加急|紧急|urgent", RegexOption.IGNORE_CASE).containsMatchIn(it.text) }
 
-    // The first title is the topmost largest text line that is not a table field/date.
     val titleCandidates = lines.filter { line ->
         labeled(line) == null &&
             !Regex("加急|紧急|urgent", RegexOption.IGNORE_CASE).containsMatchIn(line.text) &&
@@ -97,12 +96,26 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
     val titleLine = (prominent.ifEmpty { titleCandidates }).minByOrNull { it.box?.top ?: Int.MAX_VALUE }
 
     fun rightColumnValue(label: LabeledOcrLine): String {
+        val labelBox = label.line.box
+        if (label.field == "负责人" && label.inlineValue.isNotBlank()) {
+            val compactPhone = label.inlineValue.replace(Regex("[^\\d]"), "")
+            val phone = phonePattern.find(compactPhone)?.value
+                ?: Regex("\\d{11}").find(label.inlineValue)?.value
+            val name = label.inlineValue
+                .replace(Regex("(?:联系电话|电话|手机|联系)\\s*[:：]?"), "")
+                .replace(Regex("\\b\\d{11}\b"), "")
+                .replace(Regex("\\d{11}"), "")
+                .trim()
+            if (name.isNotBlank() && phone != null) return "$name $phone"
+            if (name.isNotBlank()) return name
+        }
+
         if (label.field == "日程时间" && label.inlineValue.isNotBlank()) {
             normalizeOcrDateTime(label.inlineValue)?.let { return it }
         }
         if (label.field != "日程时间" && label.inlineValue.isNotBlank()) return label.inlineValue
 
-        val labelBox = label.line.box ?: return ""
+        if (labelBox == null) return ""
         val rowCandidates = lines.asSequence()
             .filter { candidate -> candidate !== label.line && labeled(candidate) == null }
             .filter { candidate ->
@@ -114,10 +127,7 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
             .toList()
 
         if (label.field == "日程时间") {
-            // Prefer an exact date in the right column and combine it with adjacent OCR clock text.
-            for (candidate in rowCandidates) {
-                normalizeOcrDateTime(candidate.text)?.let { return it }
-            }
+            for (candidate in rowCandidates) normalizeOcrDateTime(candidate.text)?.let { return it }
             val dateCandidate = rowCandidates.firstOrNull { datePattern.find(it.text) != null }
             if (dateCandidate != null) {
                 val dateIndex = rowCandidates.indexOf(dateCandidate)
@@ -125,19 +135,33 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
                 normalizeOcrDateTime(joined)?.let { return it }
                 normalizeOcrDateTime(dateCandidate.text)?.let { return it }
             }
-            // fallback: scan the entire OCR result when the right-column separation is unreliable.
             lines.forEach { candidate -> normalizeOcrDateTime(candidate.text)?.let { return it } }
             return ""
         }
 
-        // For content rows, join same-row text boxes instead of taking only the nearest one.
-        return rowCandidates
-            .filter { candidate ->
-                val box = candidate.box ?: return@filter false
-                abs(box.centerY() - labelBox.centerY()) <= max(labelBox.height(), box.height())
+        if (label.field == "负责人") {
+            val parts = rowCandidates.map { it.text.trim() }.filter { it.isNotBlank() }
+            if (parts.isNotEmpty()) {
+                val phone = parts
+                    .flatMap { part -> Regex("\\d{11}").findAll(part).map { match -> match.value }.toList() }
+                    .firstOrNull()
+                    ?: parts.flatMap { part -> phonePattern.findAll(part).map { match -> match.value }.toList() }.firstOrNull()
+                val names = parts
+                    .map { part ->
+                        part.replace(Regex("(?:联系电话|电话|手机|联系)\\s*[:：]?"), "")
+                            .replace(Regex("\\d{11}"), "")
+                            .replace(Regex("\\s+"), "")
+                            .trim()
+                    }
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                return if (phone != null && names.isNotBlank()) "$names $phone"
+                else if (phone != null) phone
+                else names
             }
-            .joinToString("") { it.text.trim() }
-            .trim()
+        }
+
+        return rowCandidates.joinToString("") { it.text.trim() }.trim()
     }
 
     val extracted = linkedMapOf<String, String>()
@@ -158,9 +182,7 @@ internal fun TaskImageOcrInput(onTextRecognized: (String) -> Unit) {
     val recognizer = remember {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
-    DisposableEffect(recognizer) {
-        onDispose { recognizer.close() }
-    }
+    DisposableEffect(recognizer) { onDispose { recognizer.close() } }
 
     val recognizeImage: (Uri) -> Unit = { uri ->
         processing = true
@@ -199,13 +221,11 @@ internal fun TaskImageOcrInput(onTextRecognized: (String) -> Unit) {
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(
-            modifier = Modifier.weight(1f),
-            enabled = !processing,
+            modifier = Modifier.weight(1f), enabled = !processing,
             onClick = { imagePicker.launch("image/*") },
         ) { Text("选择图片识别") }
         OutlinedButton(
-            modifier = Modifier.weight(1f),
-            enabled = !processing,
+            modifier = Modifier.weight(1f), enabled = !processing,
             onClick = {
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 val clip: ClipData? = clipboard.primaryClip
@@ -213,9 +233,7 @@ internal fun TaskImageOcrInput(onTextRecognized: (String) -> Unit) {
                 val uri = item?.uri ?: item?.intent?.data
                 if (uri == null || context.contentResolver.getType(uri)?.startsWith("image/") != true) {
                     message = "剪贴板中没有可识别的图片。请先复制图片，或选择图片。"
-                } else {
-                    recognizeImage(uri)
-                }
+                } else recognizeImage(uri)
             },
         ) { Text("粘贴图片识别") }
     }
