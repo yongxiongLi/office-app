@@ -26,41 +26,41 @@ import com.google.mlkit.vision.text.Text as MlKitText
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import java.util.Calendar
+import kotlin.math.abs
 import kotlin.math.max
 
 private data class OcrLine(val text: String, val box: Rect?)
 
-private fun compactOcr(text: String): String = text.replace(Regex("[\\s　]+"), "")
+private val scheduleDatePattern = Regex("(\\d{4})\\s*(?:年|[-/.])\\s*(\\d{1,2})\\s*(?:月|[-/.])\\s*(\\d{1,2})\\s*日?")
+private val scheduleClockPattern = Regex("(上午|下午|晚上|中午|凌晨)?(\\d{1,2})(?:[:：](\\d{1,2})|[时点](\\d{1,2})?分?)")
+private val scheduleLabels = listOf(
+    "参观时间", "日程时间", "参观流程", "参观事由", "参观区域", "日程内容",
+    "经办人", "负责人", "执行人", "落款", "接待部门", "接待要求", "参观单位", "参观人数",
+    "联系电话", "日期", "时间", "签名", "办公室意见",
+)
 
-private val chineseDatePattern = Regex("(\\d{4})\\s*年\\s*(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日?")
+private fun normalizeOcrText(text: String): String = text.replace(Regex("[\\s　]+"), "")
 
-private fun parseChineseScheduleTime(text: String): String? {
-    val source = compactOcr(text)
-    val date = chineseDatePattern.find(source) ?: return null
+private fun normalizeScheduleDateTime(text: String): String? {
+    val compact = normalizeOcrText(text)
+    val date = scheduleDatePattern.find(compact) ?: return null
     val year = date.groupValues[1].toIntOrNull() ?: return null
     val month = date.groupValues[2].toIntOrNull() ?: return null
     val day = date.groupValues[3].toIntOrNull() ?: return null
     if (month !in 1..12 || day !in 1..31) return null
 
-    val suffix = source.substring(date.range.last + 1)
-    val clock = Regex("(上午|下午|晚上|中午|凌晨)?(\\d{1,2})(?:时|点|[:：])(\\d{1,2})?分?").find(suffix)
-        ?: Regex("(上午|下午|晚上|中午|凌晨)?(\\d{1,2})点").find(suffix)
-        ?: return null
+    val clock = scheduleClockPattern.find(compact.substring(date.range.last + 1)) ?: return null
     var hour = clock.groupValues[2].toIntOrNull() ?: return null
-    val minute = clock.groupValues.getOrElse(3) { "" }.ifBlank { "0" }.toIntOrNull() ?: 0
-
-    val period = clock.groupValues[1].ifBlank {
-        source.substring(max(0, date.range.first - 20), date.range.last + 1) + suffix
-    }
-    when {
-        Regex("下午|晚上").containsMatchIn(period) -> if (hour in 1..11) hour += 12
-        "中午" in period -> if (hour in 1..10) hour += 12
-        Regex("凌晨|上午").containsMatchIn(period) -> if (hour == 12) hour = 0
-    }
+    val minute = (clock.groupValues[3].ifBlank { clock.groupValues[4] }).ifBlank { "0" }.toIntOrNull() ?: return null
     if (hour !in 0..23 || minute !in 0..59) return null
+    when (clock.groupValues[1]) {
+        "下午", "晚上" -> if (hour in 1..11) hour += 12
+        "中午" -> if (hour in 1..10) hour += 12
+        "凌晨", "上午" -> if (hour == 12) hour = 0
+    }
 
     return runCatching {
-        Calendar.getInstance().apply {
+        val calendar = Calendar.getInstance().apply {
             isLenient = false
             set(Calendar.YEAR, year)
             set(Calendar.MONTH, month - 1)
@@ -69,7 +69,8 @@ private fun parseChineseScheduleTime(text: String): String? {
             set(Calendar.MINUTE, minute)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
+        }
+        calendar.timeInMillis
         "%04d-%02d-%02d %02d:%02d".format(year, month, day, hour, minute)
     }.getOrNull()
 }
@@ -81,60 +82,145 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
         .sortedWith(compareBy<OcrLine> { it.box?.top ?: Int.MAX_VALUE }.thenBy { it.box?.left ?: Int.MAX_VALUE })
     if (lines.isEmpty()) return ""
 
-    val normalized = lines.map { compactOcr(it.text) }
-    val fullText = normalized.joinToString("")
+    val compact = lines.map { normalizeOcrText(it.text) }
+    val fullCompact = compact.joinToString("")
     val pageBottom = lines.mapNotNull { it.box?.bottom }.maxOrNull() ?: 0
 
-    // Find the document heading above the first metadata row. This prevents OCR fragments
-    // such as “时” or “地” from being mistaken for the title.
-    val metadataLabels = listOf("时间", "时", "地点", "地点", "地", "调研参观人员", "广州台人员", "参观流程")
-    val metadataTop = lines.indices
-        .filter { index -> metadataLabels.any { label -> normalized[index].startsWith(label) } }
-        .mapNotNull { index -> lines[index].box?.top }
-        .minOrNull()
-    val headingCandidates = lines.indices.filter { index ->
-        val line = normalized[index]
-        val top = lines[index].box?.top ?: Int.MAX_VALUE
-        line.length >= 8 && chineseDatePattern.find(line) == null &&
-            !Regex("^[0-9０-９]+[、.．:]?").containsMatchIn(line) &&
-            (metadataTop?.let { top < it } ?: (pageBottom == 0 || top <= pageBottom * 0.32f))
+    // Reception-notice format: title, labeled schedule time, numbered “参观流程”, and footer office.
+    if (compact.any { it.contains("参观流程") } && compact.any { it.contains("接待要求") }) {
+        val noticeFields = linkedMapOf<String, String>()
+
+        val titleLine = lines.asSequence()
+            .filter { it.box?.top?.let { top -> top < pageBottom * 0.45f } ?: true }
+            .map { it.text.trim() }
+            .firstOrNull { text ->
+                val c = normalizeOcrText(text)
+                c.contains("德阳市") || (c.contains("接待") && c.contains("安排"))
+            }
+            ?: lines.asSequence()
+                .map { it.text.trim() }
+                .firstOrNull { text ->
+                    val c = normalizeOcrText(text)
+                    c.contains("调研团") && c.contains("接待安排")
+                }
+        if (!titleLine.isNullOrBlank()) noticeFields["日程标题"] = titleLine
+
+        val scheduleTime = normalizeScheduleDateTime(fullCompact)
+        scheduleTime?.let { noticeFields["日程时间"] = it }
+
+        val processStart = fullCompact.indexOf("参观流程")
+        val processEnd = listOf("接待要求", "落款", "办公室意见")
+            .mapNotNull { marker ->
+                fullCompact.indexOf(marker, (processStart + 4).coerceAtLeast(0)).takeIf { it >= 0 }
+            }
+            .minOrNull() ?: fullCompact.length
+        if (processStart >= 0 && processEnd > processStart) {
+            val processText = fullCompact.substring(processStart + "参观流程".length, processEnd)
+                .trimStart(':', '：', '、', '-', '—')
+                .replace(Regex("(?=[1-9１-９][、.．])"), "\n")
+                .replace(Regex("[、]"), "、")
+                .trim()
+            if (processText.isNotBlank()) noticeFields["日程内容"] = processText
+        }
+
+        val office = lines.asReversed().asSequence()
+            .map { normalizeOcrText(it.text) }
+            .firstOrNull { it == "办公室" || it.endsWith("办公室") }
+        if (!office.isNullOrBlank()) noticeFields["负责人"] = "办公室"
+
+        if (noticeFields.isNotEmpty()) {
+            return noticeFields.entries.joinToString("\n") { (label, value) -> "$label：$value" }
+        }
     }
-    val title = headingCandidates
-        .map { lines[it].text.trim() }
-        .firstOrNull { it.contains("接待安排") || it.contains("参观安排") || it.contains("日程") }
-        ?: headingCandidates.map { lines[it].text.trim() }.maxByOrNull { it.length }
-        ?: ""
 
-    // Parse the time from the actual schedule date/time line; the first date in this format
-    // is the visit date, while the office-signature date appears later in the document.
-    val scheduleTime = parseChineseScheduleTime(fullText)
+    val topLimit = if (pageBottom > 0) pageBottom * 0.35f else Float.MAX_VALUE
 
-    // Extract the complete numbered itinerary after “参观流程”, stopping at “接待要求”.
-    // Flattening OCR lines first handles layouts where the label and values are separate blocks.
-    val processStart = fullText.indexOf("参观流程")
-    val processContent = if (processStart >= 0) {
-        val start = processStart + "参观流程".length
-        val endMarkers = listOf("接待要求", "办公室意见", "落款")
-            .mapNotNull { marker -> fullText.indexOf(marker, start).takeIf { it >= 0 } }
-        val end = endMarkers.minOrNull() ?: fullText.length
-        fullText.substring(start, end)
-            .trimStart(':', '：', '、', '-', '—')
-            .replace(Regex("(?=[1-9１-９一二三四五六七八九十]+[、.．])"), "\n")
-            .trim()
-    } else ""
+    fun labelIndex(aliases: List<String>): Pair<Int, String>? =
+        lines.indices.asSequence().mapNotNull { index ->
+            val found = aliases.sortedByDescending { it.length }.firstOrNull { compact[index].contains(it) }
+            found?.let { index to it }
+        }.firstOrNull()
 
-    // This notice uses the issuing office as the responsible party in the footer.
-    val footerOffice = lines.asReversed().asSequence()
-        .map { compactOcr(it.text) }
-        .firstOrNull { it == "办公室" || it.endsWith("办公室") }
-    val handler = if (footerOffice != null) "办公室" else ""
+    fun inlineValue(index: Int, alias: String): String {
+        val text = compact[index]
+        val start = text.indexOf(alias) + alias.length
+        if (start >= text.length) return ""
+        var value = text.substring(start).trimStart(':', '：', '、', '-', '—', '|')
+        val nextField = scheduleLabels.mapNotNull { label -> value.indexOf(label).takeIf { it >= 0 } }.minOrNull()
+        if (nextField != null) value = value.substring(0, nextField)
+        return value.trim()
+    }
 
-    val fields = linkedMapOf<String, String>()
-    if (title.isNotBlank()) fields["日程标题"] = title
-    if (processContent.isNotBlank()) fields["日程内容"] = processContent
-    scheduleTime?.let { fields["日程时间"] = it }
-    if (handler.isNotBlank()) fields["负责人"] = handler
-    return fields.entries.joinToString("\n") { (label, value) -> "$label：$value" }
+    fun sameRowRight(index: Int): List<String> {
+        val anchor = lines[index].box ?: return emptyList()
+        return lines.indices.asSequence()
+            .filter { it != index }
+            .mapNotNull { candidateIndex ->
+                val box = lines[candidateIndex].box ?: return@mapNotNull null
+                if (box.left >= anchor.right && abs(box.centerY() - anchor.centerY()) <= max(anchor.height(), box.height())) {
+                    compact[candidateIndex]
+                } else null
+            }
+            .toList()
+    }
+
+    fun valueFor(aliases: List<String>): String {
+        val (index, alias) = labelIndex(aliases) ?: return ""
+        val inline = inlineValue(index, alias)
+        if (inline.isNotBlank()) return inline
+        sameRowRight(index).firstOrNull { it.isNotBlank() }?.let { return it }
+        val nextLabelIndex = (index + 1 until lines.size).firstOrNull { i ->
+            scheduleLabels.any { compact[i].contains(it) }
+        } ?: lines.size
+        return (index + 1 until nextLabelIndex).asSequence()
+            .map { compact[it] }
+            .firstOrNull { it.isNotBlank() }
+            .orEmpty()
+    }
+
+    val titleCandidates = lines.indices.filter { index ->
+        val text = compact[index]
+        val top = lines[index].box?.top ?: Int.MAX_VALUE
+        top <= topLimit && text.isNotBlank() &&
+            scheduleDatePattern.find(text) == null &&
+            scheduleLabels.none { text.startsWith(it) } &&
+            !Regex("^[0-9０-９]+[、.．:]?").containsMatchIn(text)
+    }
+    val titleLine = titleCandidates
+        .map { lines[it] }
+        .filter { Regex("申请表|登记表|申请单|安排|通知|方案|日程").containsMatchIn(normalizeOcrText(it.text)) }
+        .maxByOrNull { it.box?.height() ?: 0 }
+        ?: titleCandidates.map { lines[it] }.maxByOrNull { it.box?.height() ?: 0 }
+        ?: lines.firstOrNull()
+
+    val timeLabel = labelIndex(listOf("参观时间", "日程时间"))
+    val scheduleTime = timeLabel?.let { (index, alias) ->
+        val rowText = (listOf(lines[index].text, inlineValue(index, alias)) + sameRowRight(index)).joinToString("")
+        normalizeScheduleDateTime(rowText)
+            ?: run {
+                val nextLabelIndex = (index + 1 until lines.size).firstOrNull { i ->
+                    scheduleLabels.any { compact[i].contains(it) }
+                } ?: lines.size
+                normalizeScheduleDateTime((index + 1 until nextLabelIndex).joinToString("") { lines[it].text })
+            }
+    } ?: normalizeScheduleDateTime(lines.joinToString("") { it.text })
+
+    val reason = valueFor(listOf("参观事由"))
+    val handler = valueFor(listOf("经办人", "负责人", "执行人", "落款"))
+    val phoneRaw = valueFor(listOf("联系电话"))
+    val phone = Regex("\\d{7,15}").find(phoneRaw.filter { it.isDigit() })?.value.orEmpty()
+
+    val extracted = linkedMapOf<String, String>()
+    titleLine?.text?.trim()?.takeIf { it.isNotBlank() }?.let { extracted["日程标题"] = it }
+    if (reason.isNotBlank()) extracted["日程内容"] = reason
+    scheduleTime?.let { extracted["日程时间"] = it }
+    if (handler.isNotBlank()) {
+        extracted["负责人"] = if (phone.isNotBlank()) "$handler（电话：$phone）" else handler
+    } else if (phone.isNotBlank()) {
+        extracted["负责人"] = "电话：$phone"
+    }
+
+    return extracted.entries.joinToString("\n") { (label, value) -> "$label：$value" }
 }
 
 @Composable
