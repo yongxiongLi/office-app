@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
-import androidx.compose.material3.Text
+import androidx.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -38,7 +38,8 @@ class MainActivity : ComponentActivity() {
             OfficeProductivityTheme {
                 Box(Modifier.fillMaxSize()) {
                     DashboardScreen(viewModel, ::requestNotificationPermissionIfNeeded)
-                    Box(Modifier.align(Alignment.TopEnd).padding(18.dp)) {
+                    // Align the search control with the “请选择要使用的功能” subtitle.
+                    Box(Modifier.align(Alignment.TopEnd).padding(top = 84.dp, end = 18.dp)) {
                         ScheduleSearchAction(viewModel)
                     }
                 }
