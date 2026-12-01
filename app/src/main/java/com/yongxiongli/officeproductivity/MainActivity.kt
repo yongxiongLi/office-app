@@ -36,8 +36,8 @@ class MainActivity : ComponentActivity() {
             OfficeProductivityTheme {
                 Box(Modifier.fillMaxSize()) {
                     DashboardScreen(viewModel, ::requestNotificationPermissionIfNeeded)
-                    // Place it on the same row as the "Flow办公" headline.
-                    Box(Modifier.align(Alignment.TopEnd).padding(top = 20.dp, end = 18.dp)) {
+                    // Move the search control down one row, alongside the home subtitle.
+                    Box(Modifier.align(Alignment.TopEnd).padding(top = 84.dp, end = 18.dp)) {
                         ScheduleSearchAction(viewModel)
                     }
                 }
