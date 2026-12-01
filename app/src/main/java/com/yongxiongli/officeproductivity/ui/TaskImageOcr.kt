@@ -55,7 +55,6 @@ private fun normalizeScheduleDateTime(text: String): String? {
     val minute = (clock.groupValues[3].ifBlank { clock.groupValues[4] }).ifBlank { "0" }.toIntOrNull() ?: return null
     if (hour !in 0..23 || minute !in 0..59) return null
 
-    // “上午” is sometimes printed before the date (e.g. 上午：2026年11月26日 10时00分).
     val periodContext = compact.substring(max(0, date.range.first - 8), date.range.last + 1) + timeTail
     when {
         Regex("下午|晚上").containsMatchIn(periodContext) -> if (hour in 1..11) hour += 12
@@ -75,7 +74,6 @@ private fun normalizeScheduleDateTime(text: String): String? {
             set(Calendar.MILLISECOND, 0)
         }
         calendar.timeInMillis
-        // The task schema stores one timestamp; use the visit-range start time.
         "%04d-%02d-%02d %02d:%02d".format(year, month, day, hour, minute)
     }.getOrNull()
 }
@@ -133,6 +131,55 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
             .orEmpty()
     }
 
+    // Resolve the handler in its table row. ML Kit can return a whole table row as one line,
+    // separate label/value cells, or put the value on the next OCR line; support all three.
+    fun extractHandler(): String {
+        val aliases = listOf("经办人", "负责人", "执行人")
+        val match = labelIndex(aliases) ?: return ""
+        val (index, alias) = match
+        val inline = inlineValue(index, alias)
+        val phoneRegex = Regex("1[3-9]\\d{9}")
+        val cleanedInline = inline
+            .replace(phoneRegex, "")
+            .replace(Regex("^(姓名|：|:)+"), "")
+            .trim('：', ':', '、', '-', '—', '（', ')', '(')
+        if (cleanedInline.matches(Regex("[\\u4e00-\\u9fff]{2,5}"))) return cleanedInline
+
+        val labelBox = lines[index].box
+        if (labelBox != null) {
+            val rightCell = lines.indices.asSequence()
+                .filter { it != index }
+                .mapNotNull { candidateIndex ->
+                    val box = lines[candidateIndex].box ?: return@mapNotNull null
+                    val verticalOverlap = minOf(labelBox.bottom, box.bottom) - maxOf(labelBox.top, box.top)
+                    val minHeight = minOf(labelBox.height(), box.height()).coerceAtLeast(1)
+                    if (box.centerX() > labelBox.centerX() && verticalOverlap.toFloat() / minHeight >= 0.35f) {
+                        candidateIndex to compact[candidateIndex]
+                    } else null
+                }
+                .sortedBy { (candidateIndex, _) -> lines[candidateIndex].box?.left ?: Int.MAX_VALUE }
+                .map { it.second }
+                .firstOrNull { text ->
+                    val candidate = text.replace(phoneRegex, "")
+                    candidate.matches(Regex("[\\u4e00-\\u9fff]{2,5}"))
+                }
+            if (!rightCell.isNullOrBlank()) return rightCell
+        }
+
+        val nextLabelIndex = (index + 1 until lines.size).firstOrNull { i ->
+            scheduleLabels.any { compact[i].contains(it) }
+        } ?: lines.size
+        val nextLine = (index + 1 until nextLabelIndex).asSequence()
+            .map { compact[it].replace(phoneRegex, "") }
+            .firstOrNull { it.matches(Regex("[\\u4e00-\\u9fff]{2,5}")) }
+        if (!nextLine.isNullOrBlank()) return nextLine
+
+        // Last resort for OCR that drops table geometry but preserves reading order.
+        val flattened = normalizeOcrText(result.text)
+        val rawMatch = Regex("(?:经办人|负责人|执行人)([\\u4e00-\\u9fff]{2,5})(?=联系电话|参观单位|参观人数|日期|$)").find(flattened)
+        return rawMatch?.groupValues?.getOrNull(1).orEmpty()
+    }
+
     // Prefer the form heading (often “……申请表”), not the logo or the first table row.
     val titleCandidates = lines.indices.filter { index ->
         val text = compact[index]
@@ -149,8 +196,6 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
         ?: titleCandidates.map { lines[it] }.maxByOrNull { it.box?.height() ?: 0 }
         ?: lines.firstOrNull()
 
-    // Read the date/time specifically from the visit-time row. A separate application date
-    // elsewhere in the form must not be mistaken for the scheduled visit date.
     val timeLabel = labelIndex(listOf("参观时间", "日程时间"))
     val scheduleTime = timeLabel?.let { (index, alias) ->
         val rowText = (listOf(lines[index].text, inlineValue(index, alias)) + sameRowRight(index)).joinToString("")
@@ -163,9 +208,8 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
             }
     } ?: normalizeScheduleDateTime(lines.joinToString("") { it.text })
 
-    // Only the value to the right of “参观事由” is the requested schedule content.
     val reason = valueFor(listOf("参观事由"))
-    val handler = valueFor(listOf("经办人", "负责人", "执行人", "落款"))
+    val handler = extractHandler()
     val phoneCell = valueFor(listOf("联系电话"))
     val phone = Regex("\\d{7,15}").find(phoneCell.filter { it.isDigit() })?.value.orEmpty()
 
