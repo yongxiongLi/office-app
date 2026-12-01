@@ -1,5 +1,6 @@
 package com.yongxiongli.officeproductivity.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +24,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yongxiongli.officeproductivity.data.MeetingEntity
 import com.yongxiongli.officeproductivity.data.TaskEntity
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 internal fun ScheduleSearchAction(viewModel: TaskViewModel) {
@@ -38,6 +41,8 @@ internal fun ScheduleSearchAction(viewModel: TaskViewModel) {
 @Composable
 private fun SearchDialog(tasks: List<TaskEntity>, meetings: List<MeetingEntity>, onDismiss: () -> Unit) {
     var query by remember { mutableStateOf("") }
+    var selectedTask by remember { mutableStateOf<TaskEntity?>(null) }
+    var selectedMeeting by remember { mutableStateOf<MeetingEntity?>(null) }
     val needle = query.trim()
     val matchingTasks = remember(tasks, needle) {
         if (needle.isBlank()) emptyList() else tasks.filter {
@@ -76,20 +81,28 @@ private fun SearchDialog(tasks: List<TaskEntity>, meetings: List<MeetingEntity>,
                             Text("日程管理（${matchingTasks.size}）", style = MaterialTheme.typography.titleSmall)
                         }
                         items(matchingTasks, key = { "task-${it.id}" }) { task ->
-                            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            Column(
+                                Modifier.fillMaxWidth().clickable { selectedTask = task }.padding(vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
                                 Text(task.title, style = MaterialTheme.typography.titleMedium)
                                 if (task.content.isNotBlank()) Text(task.content, style = MaterialTheme.typography.bodySmall)
                                 if (task.assignee.isNotBlank()) Text("负责人：${task.assignee}", style = MaterialTheme.typography.bodySmall)
+                                Text("点击查看详情", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             }
                         }
                         if (matchingMeetings.isNotEmpty()) item {
                             Text("会议纪要（${matchingMeetings.size}）", style = MaterialTheme.typography.titleSmall)
                         }
                         items(matchingMeetings, key = { "meeting-${it.id}" }) { meeting ->
-                            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            Column(
+                                Modifier.fillMaxWidth().clickable { selectedMeeting = meeting }.padding(vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
                                 Text(meeting.title, style = MaterialTheme.typography.titleMedium)
                                 if (meeting.participants.isNotBlank()) Text("参与人：${meeting.participants}", style = MaterialTheme.typography.bodySmall)
                                 if (meeting.notes.isNotBlank()) Text(meeting.notes, style = MaterialTheme.typography.bodySmall)
+                                Text("点击查看详情", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
@@ -98,4 +111,43 @@ private fun SearchDialog(tasks: List<TaskEntity>, meetings: List<MeetingEntity>,
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
     )
+
+    selectedTask?.let { task ->
+        AlertDialog(
+            onDismissRequest = { selectedTask = null },
+            title = { Text(task.title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("状态：${if (task.isCompleted) "已完成" else "未完成"}")
+                    Text("优先级：${if (task.priority == "URGENT") "加急" else "普通"}")
+                    Text("日程内容：${task.content.ifBlank { "无" }}")
+                    Text("负责人：${task.assignee.ifBlank { "未设置" }}")
+                    Text("记录时间：${formatSearchDateTime(task.createdAtMillis)}")
+                    Text("日程时间：${task.dueAtMillis?.let(::formatSearchDateTime) ?: "未设置"}")
+                    Text("提醒时间：${task.reminderAtMillis?.let(::formatSearchDateTime) ?: "未设置"}")
+                    if (task.isCompleted) Text("完成时间：${task.completedAtMillis?.let(::formatSearchDateTime) ?: "未记录"}")
+                }
+            },
+            confirmButton = { TextButton(onClick = { selectedTask = null }) { Text("返回搜索") } },
+        )
+    }
+
+    selectedMeeting?.let { meeting ->
+        AlertDialog(
+            onDismissRequest = { selectedMeeting = null },
+            title = { Text(meeting.title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("会议时间：${formatSearchDateTime(meeting.meetingAtMillis)}")
+                    Text("提醒时间：${meeting.reminderAtMillis?.let(::formatSearchDateTime) ?: "未设置"}")
+                    Text("参与人：${meeting.participants.ifBlank { "未填写" }}")
+                    Text("会议纪要：${meeting.notes.ifBlank { "无" }}")
+                }
+            },
+            confirmButton = { TextButton(onClick = { selectedMeeting = null }) { Text("返回搜索") } },
+        )
+    }
 }
+
+private fun formatSearchDateTime(timestamp: Long): String =
+    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(timestamp))
