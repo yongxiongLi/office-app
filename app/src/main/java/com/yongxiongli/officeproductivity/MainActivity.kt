@@ -7,11 +7,20 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
 import com.yongxiongli.officeproductivity.data.TaskDatabase
 import com.yongxiongli.officeproductivity.data.TaskRepository
 import com.yongxiongli.officeproductivity.ui.DashboardScreen
+import com.yongxiongli.officeproductivity.ui.ScheduleSearchAction
 import com.yongxiongli.officeproductivity.ui.TaskViewModel
 import com.yongxiongli.officeproductivity.ui.theme.OfficeProductivityTheme
 
@@ -27,7 +36,12 @@ class MainActivity : ComponentActivity() {
         )[TaskViewModel::class.java]
         setContent {
             OfficeProductivityTheme {
-                DashboardScreen(viewModel, ::requestNotificationPermissionIfNeeded)
+                Box(Modifier.fillMaxSize()) {
+                    DashboardScreen(viewModel, ::requestNotificationPermissionIfNeeded)
+                    Box(Modifier.align(Alignment.TopEnd).padding(18.dp)) {
+                        ScheduleSearchAction(viewModel)
+                    }
+                }
             }
         }
     }
