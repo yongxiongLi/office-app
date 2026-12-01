@@ -72,7 +72,7 @@ private fun parseScheduleTime(text: String): String? {
     }.getOrNull()
 }
 
-/** Parse the notice-style labeled sections. Kept pure so its extraction rules can be unit tested. */
+/** Parse notice-style schedules, including titles, visit steps, dates and bottom signatures. */
 internal fun parseReceptionNoticeFields(ocrText: String): Map<String, String> {
     val lines = ocrText.lineSequence().map(::compact).filter { it.isNotBlank() }.toList()
     val text = lines.joinToString("")
@@ -100,7 +100,7 @@ internal fun parseReceptionNoticeFields(ocrText: String): Map<String, String> {
     }
 
     val handlerLabels = listOf("负责人落款", "经办人", "负责人", "执行人", "落款")
-    val handler = handlerLabels.firstNotNullOfOrNull { label ->
+    val labeledHandler = handlerLabels.firstNotNullOfOrNull { label ->
         val at = text.indexOf(label)
         if (at < 0) return@firstNotNullOfOrNull null
         val afterLabel = text.substring(at + label.length).trimStart(':', '：', '、', '-', '—')
@@ -108,6 +108,19 @@ internal fun parseReceptionNoticeFields(ocrText: String): Map<String, String> {
             .find(afterLabel)?.range?.first ?: afterLabel.length
         afterLabel.substring(0, valueEnd).takeIf { it.isNotBlank() }
     }
+    // Many office notices have an unlabeled signature at the bottom, immediately before the date.
+    val dateLineIndex = lines.indexOfLast { datePattern.containsMatchIn(it) }
+    val footerSignature = if (dateLineIndex > 0) {
+        lines.subList(0, dateLineIndex).asReversed().firstOrNull { line ->
+            val afterReceptionRequirements = lines.indexOfLast { it.contains("接待要求") }
+            val occursInFooter = afterReceptionRequirements < 0 || lines.indexOf(line) > afterReceptionRequirements
+            occursInFooter && line.length in 2..24 &&
+                !datePattern.containsMatchIn(line) &&
+                !Regex("^[0-9０-９]+[、.．)]").containsMatchIn(line) &&
+                sectionLabels.none { line.startsWith(it) }
+        }
+    } else null
+    val handler = labeledHandler ?: footerSignature
     handler?.let { fields["负责人"] = it }
 
     parseScheduleTime(text)?.let { fields["日程时间"] = it }
