@@ -38,8 +38,8 @@ class MainActivity : ComponentActivity() {
             OfficeProductivityTheme {
                 Box(Modifier.fillMaxSize()) {
                     DashboardScreen(viewModel, ::requestNotificationPermissionIfNeeded)
-                    // Align the search control with the “请选择要使用的功能” subtitle.
-                    Box(Modifier.align(Alignment.TopEnd).padding(top = 84.dp, end = 18.dp)) {
+                    // DashboardScreen applies 16dp top padding before the home title.
+                    Box(Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 18.dp)) {
                         ScheduleSearchAction(viewModel)
                     }
                 }
