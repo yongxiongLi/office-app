@@ -88,7 +88,7 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
     if (lines.isEmpty()) return ""
 
     val texts = lines.map { compact(it.text) }
-    val allText = texts.joinToString("\n")
+    val allText = texts.joinToString("")
     val pageBottom = lines.mapNotNull { it.box?.bottom }.maxOrNull() ?: 0
 
     fun findLabel(aliases: List<String>): Pair<Int, String>? = lines.indices.firstNotNullOfOrNull { index ->
@@ -132,7 +132,6 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
         return (index + 1 until nextIndex).asSequence().map { texts[it] }.firstOrNull { it.isNotBlank() }.orEmpty()
     }
 
-    // Title from top heading.
     val titleCandidates = lines.indices.filter { index ->
         val top = lines[index].box?.top ?: Int.MAX_VALUE
         val line = texts[index]
@@ -147,29 +146,35 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
         .maxByOrNull { it.box?.height() ?: 0 }
         ?: titleCandidates.map { lines[it] }.maxByOrNull { it.box?.height() ?: 0 }
 
-    // Table content: only text right of “参观事由”.
     val reason = fieldValue(listOf("参观事由"))
 
-    // Notice content: collect only numbered visit-flow lines under “参观流程”.
-    val processLabel = findLabel(listOf("参观流程"))
-    val noticeContent = if (processLabel != null) {
-        val (start, label) = processLabel
-        val collected = mutableListOf<String>()
-        val inline = valueInline(start, label)
-        if (inline.isNotBlank()) collected += inline
-        for (index in start + 1 until lines.size) {
-            val line = texts[index]
-            if (Regex("接待要求|办公室意见|落款|签名|调研参观人员").containsMatchIn(line)) break
-            if (sectionLabels.any { line.startsWith(it) } && !Regex("^[1-9][、.．]").containsMatchIn(line)) break
-            val step = line.replace(Regex("^([1-9])[、.．]"), "$1、")
-            if (Regex("^[1-9][、.．]").containsMatchIn(step)) {
-                collected += step
-            } else if (collected.isNotEmpty() && !Regex("^参观流程").containsMatchIn(step)) {
-                collected[collected.lastIndex] = collected.last() + step
+    // Use flattened reading order as a fallback because ML Kit can split “参观流程” across
+    // lines/blocks or put the first numbered item on the heading line.
+    val flowStart = allText.indexOf("参观流程")
+    val flowEndCandidates = listOf("接待要求", "办公室意见", "落款", "签名")
+        .mapNotNull { marker -> allText.indexOf(marker, (flowStart + 4).coerceAtLeast(0)).takeIf { it >= 0 } }
+    val flowEnd = flowEndCandidates.minOrNull() ?: allText.length
+    val flowText = if (flowStart >= 0 && flowEnd > flowStart) {
+        allText.substring(flowStart + "参观流程".length, flowEnd)
+            .trimStart(':', '：', '、', '-', '—')
+            .replace(Regex("(?=[1-9][、.．])"), "\n")
+            .trim()
+    } else ""
+    val noticeContent = flowText.ifBlank {
+        val processLabel = findLabel(listOf("参观流程"))
+        if (processLabel == null) "" else {
+            val (start, label) = processLabel
+            val collected = mutableListOf<String>()
+            valueInline(start, label).takeIf { it.isNotBlank() }?.let { collected += it }
+            for (index in start + 1 until texts.size) {
+                val line = texts[index]
+                if (Regex("接待要求|办公室意见|落款|签名|调研参观人员").containsMatchIn(line)) break
+                if (Regex("^[1-9][、.．]").containsMatchIn(line)) collected += line
+                else if (collected.isNotEmpty()) collected[collected.lastIndex] += line
             }
+            collected.joinToString("\n")
         }
-        collected.joinToString("\n").trim()
-    } else reason
+    }.ifBlank { reason }
 
     val visitTimeLabel = findLabel(listOf("参观时间", "日程时间"))
     val scheduleTime = visitTimeLabel?.let { (index, label) ->
@@ -182,22 +187,21 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
         }
     } ?: parseScheduleTime(allText)
 
-    // Handler: table “经办人/负责人/执行人” first; notice bottom signature fallback.
     var handler = fieldValue(listOf("经办人", "负责人", "执行人"))
     val phone = phonePattern.find(fieldValue(listOf("联系电话", "联系电话号码", "电话")))?.value.orEmpty()
     if (handler.isBlank()) {
-        val bottomStart = if (pageBottom > 0) pageBottom * 0.72f else 0f
-        handler = lines.indices.asSequence()
-            .filter { index -> lines[index].box?.top?.let { it >= bottomStart } ?: true }
-            .map { texts[it].substringAfter("落款", texts[it]).trimStart(':', '：', '、', '-', '—') }
-            .map { it.replace(Regex("\\d{4}年\\d{1,2}月\\d{1,2}日.*$"), "") }
-            .firstOrNull { it == "办公室" || it.matches(Regex("[\\u4e00-\\u9fff]{2,12}(办公室|部门|中心|科|处|组|部|室)")) }
-            .orEmpty()
+        val officePosition = allText.lastIndexOf("办公室")
+        if (officePosition >= 0 && !allText.startsWith("办公室意见", officePosition)) handler = "办公室"
+        if (handler.isBlank()) {
+            handler = lines.asReversed().asSequence()
+                .map { compact(it.text).substringAfter("落款", compact(it.text)).trimStart(':', '：', '、', '-', '—') }
+                .map { it.replace(Regex("\\d{4}年\\d{1,2}月\\d{1,2}日.*$"), "") }
+                .firstOrNull { it == "办公室" || it.matches(Regex("[\\u4e00-\\u9fff]{2,12}(办公室|部门|中心|科|处|组|部|室)")) }
+                .orEmpty()
+        }
     }
     handler = handler.replace(phonePattern, "").trim('：', ':', '、', '-', '—', '（', ')', '(')
-
-    val cleanHandler = Regex("[\\u4e00-\\u9fff]{2,12}(?:办公室|部门|中心|科|处|组|部|室)?")
-        .find(handler)?.value.orEmpty()
+    val cleanHandler = Regex("[\\u4e00-\\u9fff]{2,12}(?:办公室|部门|中心|科|处|组|部|室)?").find(handler)?.value.orEmpty()
 
     val extracted = linkedMapOf<String, String>()
     titleLine?.text?.trim()?.takeIf { it.isNotBlank() }?.let { extracted["日程标题"] = it }
@@ -225,9 +229,8 @@ internal fun TaskImageOcrInput(onTextRecognized: (String) -> Unit) {
                 recognizer.process(image)
                     .addOnSuccessListener { result ->
                         processing = false
-                        if (result.text.isBlank()) {
-                            message = "没有识别到文字，请尝试更清晰的图片。"
-                        } else {
+                        if (result.text.isBlank()) message = "没有识别到文字，请尝试更清晰的图片。"
+                        else {
                             val recognizedText = extractScheduleOcrFields(result)
                             if (recognizedText.isBlank()) message = "识别到了文字，但没有提取到日程字段。"
                             else {
@@ -250,7 +253,6 @@ internal fun TaskImageOcrInput(onTextRecognized: (String) -> Unit) {
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) recognizeImage(uri)
     }
-
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(modifier = Modifier.weight(1f), enabled = !processing, onClick = { imagePicker.launch("image/*") }) {
             Text("选择图片识别")
