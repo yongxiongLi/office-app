@@ -91,8 +91,8 @@ internal fun parseReceptionNoticeFields(ocrText: String): Map<String, String> {
         ?: lines.take(firstMetadata).filter { it.length >= 5 }.maxByOrNull { it.length }
     title?.let { fields["日程标题"] = it }
 
-    // Preserve the flow heading and all following flow text, including an unpunctuated item
-    // number such as “参观流程1”. Stop at the next labeled section, not at digit heuristics.
+    // Preserve the flow heading and its trailing item number (e.g. “参观流程1”).
+    // Stop at the next labeled section so a following responsible-person row isn't included.
     val processStart = text.indexOf("参观流程")
     val flowStart = processStart + "参观流程".length
     val endMarkers = listOf("接待要求", "办公室意见", "负责人落款", "负责人", "落款", "签名")
@@ -104,15 +104,15 @@ internal fun parseReceptionNoticeFields(ocrText: String): Map<String, String> {
         if (flow.isNotBlank()) fields["日程内容"] = flow
     }
 
-    // “负责人落款” is a compound label. Take its value after the colon verbatim; it need
-    // not match a person-name pattern (organizational values such as “办公室” are valid).
+    // “负责人落款” is a compound label. The value is not restricted to a person's name.
     val handlerLabels = listOf("负责人落款", "经办人", "负责人", "执行人", "落款")
     val handler = handlerLabels.firstNotNullOfOrNull { label ->
         val at = text.indexOf(label)
         if (at < 0) return@firstNotNullOfOrNull null
         val afterLabel = text.substring(at + label.length).trimStart(':', '：', '、', '-', '—')
-        val value = afterLabel.substringBefore(Regex("接待要求|办公室意见|调研参观人员|签名|落款|\\d{4}年"))
-        value.takeIf { it.isNotBlank() }
+        val valueEnd = Regex("接待要求|办公室意见|调研参观人员|签名|落款|\\d{4}年")
+            .find(afterLabel)?.range?.first ?: afterLabel.length
+        afterLabel.substring(0, valueEnd).takeIf { it.isNotBlank() }
     }
     handler?.let { fields["负责人"] = it }
 
