@@ -32,8 +32,10 @@ private val datePattern = Regex("(\\d{4})\\s*年\\s*(\\d{1,2})\\s*月\\s*(\\d{1,
 private val timePattern = Regex("(上午|下午|晚上|中午|凌晨)?(\\d{1,2})(?:时|点|[:：])(\\d{1,2})?分?")
 private val phonePattern = Regex("1[3-9]\\d{9}")
 private val sectionLabels = listOf(
-    "参观时间", "日程时间", "参观流程", "参观事由", "参观区域", "日程内容", "经办人", "负责人", "执行人",
-    "负责人落款", "联系电话", "接待要求", "接待部门", "调研参观人员", "参观单位", "参观人数", "办公室意见", "签名", "落款",
+    "参观时间", "日程时间", "时间", "地点", "参观流程", "流程", "参观事由", "日程内容",
+    "调研参观人员", "参观人员", "参与人员", "来访人员", "接待人员", "人员",
+    "负责人落款", "统筹部门", "责任部门", "经办人", "负责人", "执行人", "落款",
+    "联系电话", "接待要求", "接待部门", "办公室意见", "签名",
 )
 
 private fun compact(text: String): String = text.replace(Regex("[\\s　]+"), "")
@@ -72,58 +74,65 @@ private fun parseScheduleTime(text: String): String? {
     }.getOrNull()
 }
 
-/** Parse notice-style schedules, including titles, visit steps, dates and bottom signatures. */
+private fun isNoticeSection(line: String): Boolean =
+    sectionLabels.any { line.startsWith(it) } ||
+        Regex("^[^：:]{1,16}(?:人员|地点|时间|流程|要求|落款)[:：]").containsMatchIn(line)
+
+private fun sectionValue(lines: List<String>, labels: List<String>): String? {
+    val start = lines.indexOfFirst { line -> labels.any(line::startsWith) }
+    if (start < 0) return null
+    val label = labels.sortedByDescending { it.length }.first { lines[start].startsWith(it) }
+    val inline = lines[start].substring(label.length).trimStart(':', '：', '、', '-', '—')
+    val values = mutableListOf<String>()
+    if (inline.isNotBlank()) values += inline
+    for (index in start + 1 until lines.size) {
+        if (isNoticeSection(lines[index])) break
+        if (lines[index].isNotBlank()) values += lines[index]
+    }
+    return values.takeIf { it.isNotEmpty() }?.joinToString("")
+}
+
+/** Parse notice-style schedules using document labels and layout, never specific people or departments. */
 internal fun parseReceptionNoticeFields(ocrText: String): Map<String, String> {
     val lines = ocrText.lineSequence().map(::compact).filter { it.isNotBlank() }.toList()
-    val text = lines.joinToString("")
-    if (!text.contains("参观流程")) return emptyMap()
+    if (lines.isEmpty() || !lines.any { it.contains("参观流程") || it.contains("接待要求") }) return emptyMap()
 
     val fields = linkedMapOf<String, String>()
-    val metadataLabels = listOf("时间", "时", "地点", "地", "调研参观人员", "广州台人员", "参观流程")
-    val firstMetadata = lines.indexOfFirst { line -> metadataLabels.any(line::startsWith) }
-        .takeIf { it >= 0 } ?: lines.size
-    val title = lines.take(firstMetadata)
-        .filter { it.length >= 5 && !datePattern.containsMatchIn(it) }
-        .firstOrNull { it.contains("安排") || it.contains("日程") || it.contains("通知") }
-        ?: lines.take(firstMetadata).filter { it.length >= 5 }.maxByOrNull { it.length }
+    val firstMetadata = lines.indexOfFirst(::isNoticeSection).takeIf { it >= 0 } ?: lines.size
+    val title = lines.take(firstMetadata).firstOrNull { !datePattern.containsMatchIn(it) }
     title?.let { fields["日程标题"] = it }
 
-    val processStart = text.indexOf("参观流程")
-    val flowStart = processStart + "参观流程".length
-    val endMarkers = listOf("接待要求", "办公室意见", "负责人落款", "负责人", "落款", "签名")
-        .mapNotNull { marker -> text.indexOf(marker, flowStart).takeIf { it >= 0 } }
-    val flowEnd = endMarkers.minOrNull() ?: text.length
-    if (processStart >= 0 && flowEnd >= flowStart) {
-        val flowValue = text.substring(flowStart, flowEnd).trimStart(':', '：', '、', '-', '—')
-        val flow = "参观流程$flowValue".trim()
-        if (flow.isNotBlank()) fields["日程内容"] = flow
+    sectionValue(lines, listOf("地点", "参观地点"))?.let { fields["地点"] = it }
+    val participants = sectionValue(
+        lines,
+        listOf("调研参观人员", "参观人员", "参与人员", "来访人员", "接待人员", "人员"),
+    ) ?: lines.firstOrNull { Regex("^[^：:]{1,16}人员[:：]").containsMatchIn(it) }
+        ?.substringAfter('：', "")?.takeIf { it.isNotBlank() }
+    participants?.let {
+        fields["参与人员"] = it
+        fields["出席领导"] = it
     }
+
+    sectionValue(lines, listOf("参观流程", "流程"))?.let { fields["日程内容"] = "参观流程$it" }
+    sectionValue(lines, listOf("接待要求"))?.let { fields["接待要求"] = it }
+    sectionValue(lines, listOf("统筹部门", "责任部门"))?.let { fields["统筹部门"] = it }
 
     val handlerLabels = listOf("负责人落款", "经办人", "负责人", "执行人", "落款")
-    val labeledHandler = handlerLabels.firstNotNullOfOrNull { label ->
-        val at = text.indexOf(label)
-        if (at < 0) return@firstNotNullOfOrNull null
-        val afterLabel = text.substring(at + label.length).trimStart(':', '：', '、', '-', '—')
-        val valueEnd = Regex("接待要求|办公室意见|调研参观人员|签名|落款|\\d{4}年")
-            .find(afterLabel)?.range?.first ?: afterLabel.length
-        afterLabel.substring(0, valueEnd).takeIf { it.isNotBlank() }
-    }
-    // Many office notices have an unlabeled signature at the bottom, immediately before the date.
+    val labeledHandler = sectionValue(lines, handlerLabels)
     val dateLineIndex = lines.indexOfLast { datePattern.containsMatchIn(it) }
     val footerSignature = if (dateLineIndex > 0) {
-        lines.subList(0, dateLineIndex).asReversed().firstOrNull { line ->
-            val afterReceptionRequirements = lines.indexOfLast { it.contains("接待要求") }
-            val occursInFooter = afterReceptionRequirements < 0 || lines.indexOf(line) > afterReceptionRequirements
-            occursInFooter && line.length in 2..24 &&
-                !datePattern.containsMatchIn(line) &&
-                !Regex("^[0-9０-９]+[、.．)]").containsMatchIn(line) &&
-                sectionLabels.none { line.startsWith(it) }
-        }
+        val requirementIndex = lines.indexOfLast { it.startsWith("接待要求") }
+        (dateLineIndex - 1 downTo 0).asSequence()
+            .filter { requirementIndex < 0 || it > requirementIndex }
+            .map { lines[it] }
+            .firstOrNull { line ->
+                line.length in 2..24 && !datePattern.containsMatchIn(line) &&
+                    !Regex("^[0-9０-９]+[、.．)]").containsMatchIn(line) && !isNoticeSection(line)
+            }
     } else null
-    val handler = labeledHandler ?: footerSignature
-    handler?.let { fields["负责人"] = it }
+    (labeledHandler ?: footerSignature)?.let { fields["负责人"] = it }
 
-    parseScheduleTime(text)?.let { fields["日程时间"] = it }
+    parseScheduleTime(ocrText)?.let { fields["日程时间"] = it }
     return fields
 }
 
@@ -206,8 +215,8 @@ private fun extractScheduleOcrFields(result: MlKitText): String {
     val handler = fieldValue(listOf("负责人落款", "经办人", "负责人", "执行人"))
         .ifBlank {
             lines.asReversed().asSequence().map { compact(it.text) }
-                .firstOrNull { it.startsWith("落款") || it == "办公室" || it.endsWith("办公室") }
-                ?.substringAfter("落款", "办公室")?.trimStart(':', '：').orEmpty()
+                .firstOrNull { it.startsWith("落款") || it.endsWith("办公室") }
+                ?.substringAfter("落款", "")?.trimStart(':', '：').orEmpty()
         }
     val phone = Regex("\\d{7,15}").find(fieldValue(listOf("联系电话", "电话")).filter { it.isDigit() })?.value.orEmpty()
 
