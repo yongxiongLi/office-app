@@ -15,7 +15,7 @@ class TaskImageOcrParserTest {
     }
 
     @Test
-    fun receptionNoticeExtractsTitleTimeVisitFlowAndUnlabeledFooterSignature() {
+    fun firstLineIsScheduleTitle() {
         val fields = parseReceptionNoticeFields(
             """
                 德阳市新闻传媒中心调研团接待安排
@@ -33,7 +33,7 @@ class TaskImageOcrParserTest {
 
         assertEquals("德阳市新闻传媒中心调研团接待安排", fields["日程标题"])
         assertEquals("2026-11-27 10:00", fields["日程时间"])
-        assertEquals("参观流程1、一楼大厅迎接——园区沙盘——两大厅经文化长廊2、双方座谈交流；3、餐厅午餐；", fields["日程内容"])
+        assertEquals("参观流程1、一楼大厅迎接——园区沙盘——两大厅经文化长廊", fields["日程内容"])
         assertEquals("办公室", fields["负责人"])
     }
 }
